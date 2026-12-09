@@ -106,6 +106,13 @@ def test_digest_beat_schedule_is_opt_in(monkeypatch):
         assert celery_module.celery_app.conf.beat_schedule == {}
 
         monkeypatch.setattr(settings, "DIGEST_ENABLED", True)
+        monkeypatch.setattr(settings, "SCHEDULED_EMAILS_ENABLED", False)
+        monkeypatch.setattr(settings, "ADMIN_EMAILS", "boss@example.test")
+        importlib.reload(celery_module)
+        assert celery_module.celery_app.conf.beat_schedule == {}  # master switch off: no timed mail
+
+        monkeypatch.setattr(settings, "SCHEDULED_EMAILS_ENABLED", True)
+        monkeypatch.setattr(settings, "ADMIN_EMAILS", "")
         importlib.reload(celery_module)
         schedule = celery_module.celery_app.conf.beat_schedule
         assert {e["task"] for e in schedule.values()} == {"app.tasks.digest.send_daily_digest"}

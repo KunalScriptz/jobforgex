@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     # never actually ran, so enabling it is an explicit opt-in (set DIGEST_ENABLED=true).
     DIGEST_ENABLED: bool = False
 
+    # Master switch for every scheduled (beat) email: the user digest and the admin daily summary.
+    # Off by default so nothing is mailed on a timer unless explicitly turned back on.
+    SCHEDULED_EMAILS_ENABLED: bool = False
+
     # Instance admins: a comma-separated list of emails. Listed (and email-verified) users get the
     # "admin" role at login/refresh; everyone else is a plain user. Empty means nobody is an admin.
     ADMIN_EMAILS: str = ""
