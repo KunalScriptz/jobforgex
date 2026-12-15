@@ -23,6 +23,9 @@ class UserProfileOut(BaseModel):
     # Role as the database sees it. Drives whether the UI shows the Admin link; the admin routes
     # enforce access on their own.
     is_admin: bool = False
+    # Sign-in methods on the account: Settings offers "Set password" / "Change password" from these.
+    has_password: bool = False
+    google_linked: bool = False
 
     model_config = {"from_attributes": True}
 

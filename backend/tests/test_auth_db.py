@@ -221,3 +221,78 @@ async def test_unverified_google_email_is_not_linked(client, outbox, monkeypatch
     await client.post("/api/v1/auth/register", json={"email": email, "password": "my password"})
     with pytest.raises(ValueError):
         await _google_sign_in(monkeypatch, email, verified=False)
+
+
+# --------------------------------------------------------------------------- Settings: set / change password
+def _bearer(user_id: str, email: str) -> dict:
+    from app.services.auth import create_access_token
+
+    return {"Authorization": f"Bearer {create_access_token(user_id, email, 'user')}"}
+
+
+@pytest.fixture
+def quiet_users_router(monkeypatch, outbox):
+    from app.routers import users as users_router
+
+    monkeypatch.setattr(users_router, "send_email_background", lambda to, tpl, **kw: outbox.append((to, tpl, kw)))
+    return outbox
+
+
+@pytest.mark.asyncio
+async def test_google_user_sets_a_password_from_settings(client, quiet_users_router, migrated_db):
+    email = f"settings-{uuid.uuid4().hex[:6]}@example.com"
+    user_id, ws_id = _seed_google_user(migrated_db, email)
+    h = _bearer(user_id, email)
+
+    me = (await client.get("/api/v1/users/me", headers=h)).json()
+    assert me["has_password"] is False and me["google_linked"] is True
+
+    res = await client.put("/api/v1/users/me/password", headers=h, json={"new_password": "short"})
+    assert res.status_code == 422
+    res = await client.put("/api/v1/users/me/password", headers=h, json={"new_password": "from settings"})
+    assert res.status_code == 200, res.text
+    assert res.json()["access_token"] and res.json()["refresh_token"]
+    assert any(tpl == "password_changed" for _to, tpl, _kw in quiet_users_router)
+
+    assert (await client.get("/api/v1/users/me", headers=h)).json()["has_password"] is True
+    login = await client.post("/api/v1/auth/login", json={"email": email, "password": "from settings"})
+    assert login.status_code == 200
+    assert login.json()["user"]["id"] == user_id and login.json()["user"]["workspace_id"] == ws_id
+
+
+@pytest.mark.asyncio
+async def test_changing_a_password_needs_the_current_one(client, quiet_users_router):
+    email = f"change-{uuid.uuid4().hex[:6]}@example.com"
+    reg = (await client.post("/api/v1/auth/register", json={"email": email, "password": "old password"})).json()
+    h = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    res = await client.put("/api/v1/users/me/password", headers=h, json={"new_password": "new password"})
+    assert res.status_code == 400
+    res = await client.put("/api/v1/users/me/password", headers=h,
+                           json={"new_password": "new password", "current_password": "wrong one"})
+    assert res.status_code == 400
+    res = await client.put("/api/v1/users/me/password", headers=h,
+                           json={"new_password": "new password", "current_password": "old password"})
+    assert res.status_code == 200
+    # other sessions are signed out, the returned tokens work
+    assert (await client.post("/api/v1/auth/refresh", json={"refresh_token": reg["refresh_token"]})).status_code == 401
+    assert (await client.post("/api/v1/auth/refresh", json={"refresh_token": res.json()["refresh_token"]})).status_code == 200
+    assert (await client.post("/api/v1/auth/login", json={"email": email, "password": "new password"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_unverified_account_without_password_cannot_set_one_from_settings(client, quiet_users_router, migrated_db):
+    from app.models import User
+
+    email = f"noverify-{uuid.uuid4().hex[:6]}@example.com"
+    engine = create_engine(migrated_db)
+    try:
+        with Session(engine) as s:
+            u = User(email=email, password_hash="", email_verified=False)
+            s.add(u)
+            s.commit()
+            user_id = str(u.id)
+    finally:
+        engine.dispose()
+    res = await client.put("/api/v1/users/me/password", headers=_bearer(user_id, email), json={"new_password": "some password"})
+    assert res.status_code == 400

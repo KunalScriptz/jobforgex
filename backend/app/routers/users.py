@@ -5,12 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from app.dependencies.auth import get_current_user
 from app.schemas.user import UserProfileOut, UserProfileUpdate
+from app.services import auth as auth_service
 from app.services import ratelimit
 from app.services import user as user_service
 from app.services.auth import decode_digest_unsubscribe_token
+from app.services.email import send_email_background
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +38,8 @@ def _to_out(user, is_admin: bool = False) -> UserProfileOut:
         digest_enabled=user.digest_enabled,
         profile_complete=bool(user.location),
         is_admin=is_admin,
+        has_password=bool(user.password_hash),
+        google_linked=bool(user.google_id),
     )
 
 
@@ -60,6 +65,31 @@ async def update_me(
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     return _to_out(profile, is_admin=user.get("role") == "admin")
+
+
+class PasswordSet(BaseModel):
+    new_password: str = Field(min_length=8, max_length=128)
+    current_password: str | None = Field(default=None, max_length=128)
+
+
+@router.put("/me/password")
+async def set_my_password(
+    data: PasswordSet,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Set a password on a Google account (or change an existing one). Signs out other sessions and
+    returns new tokens for this one."""
+    if not await ratelimit.allow(f"set-password:{user['user_id']}", 5, 900):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many attempts. Try again in a few minutes.")
+    try:
+        result = await auth_service.set_password(
+            db, uuid.UUID(user["user_id"]), data.new_password, data.current_password
+        )
+    except auth_service.PasswordChangeError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    send_email_background(result["user"]["email"], "password_changed", frontend_url=settings.FRONTEND_URL)
+    return {"ok": True, "access_token": result["access_token"], "refresh_token": result["refresh_token"]}
 
 
 class DigestUnsubscribe(BaseModel):

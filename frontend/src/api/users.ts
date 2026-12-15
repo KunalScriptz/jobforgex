@@ -17,6 +17,8 @@ export interface UserProfile {
   digest_enabled: boolean;
   profile_complete: boolean;
   is_admin: boolean;
+  has_password: boolean;
+  google_linked: boolean;
 }
 
 export type UserProfileUpdate = Partial<
@@ -39,6 +41,15 @@ export type UserProfileUpdate = Partial<
 
 export const usersApi = {
   getMe: () => apiClient.get<UserProfile>("/api/v1/users/me").then((r) => r.data),
+
+  /** Set a first password (Google account) or change it. Returns fresh tokens: other sessions are signed out. */
+  setPassword: (newPassword: string, currentPassword?: string) =>
+    apiClient
+      .put<{ ok: boolean; access_token: string; refresh_token: string }>("/api/v1/users/me/password", {
+        new_password: newPassword,
+        current_password: currentPassword || null,
+      })
+      .then((r) => r.data),
 
   updateMe: (data: UserProfileUpdate) =>
     apiClient.patch<UserProfile>("/api/v1/users/me", data).then((r) => r.data),

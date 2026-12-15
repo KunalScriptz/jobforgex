@@ -38,6 +38,20 @@ TEMPLATES = {
             </div>
         """,
     },
+    "password_changed": {
+        "subject": "Your JobForge password was set",
+        "body_html": """
+            <div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:32px;color:#0f172a">
+                <div style="text-align:center;margin-bottom:24px">
+                    <img src="https://jobforgeapi.helixos.pro/logo.png" alt="JobForge" style="width:48px;height:48px" />
+                </div>
+                <h2 style="color:#00008c">Password updated</h2>
+                <p>A password was just set for your JobForge account. You can now sign in with your email and password, or with Google if it's linked.</p>
+                <p style="color:#64748b;font-size:13px">Wasn't you? Reset it right away from the sign-in page ("Forgot password?"); that signs out every session.</p>
+                <a href="{frontend_url}/auth" style="display:inline-block;padding:12px 24px;background:#00008c;color:#fff;border-radius:6px;text-decoration:none;margin:16px 0">Open JobForge</a>
+            </div>
+        """,
+    },
     "welcome": {
         "subject": "Welcome to JobForge",
         "body_html": """

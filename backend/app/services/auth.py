@@ -216,6 +216,39 @@ async def login_user(db: AsyncSession, email: str, password: str) -> dict:
     }
 
 
+class PasswordChangeError(ValueError):
+    pass
+
+
+async def set_password(
+    db: AsyncSession, user_id: uuid.UUID, new_password: str, current_password: str | None
+) -> dict:
+    """Set (first time) or change the password of a signed-in user, then sign out every session and
+    return fresh tokens for this one.
+
+    Changing an existing password needs the current one. Setting the first one (a Google-only
+    account) needs only the signed-in session, and only on a verified email, so the password can
+    never be attached to an address nobody proved they own.
+    """
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if not user:
+        raise PasswordChangeError("User not found")
+    if user.password_hash:
+        try:
+            ok = bool(current_password) and verify_password(current_password, user.password_hash)
+        except ValueError:
+            ok = False
+        if not ok:
+            raise PasswordChangeError("Your current password is incorrect.")
+    elif not user.email_verified:
+        raise PasswordChangeError("Verify your email first, or use 'Forgot password' on the sign-in page.")
+
+    user.password_hash = hash_password(new_password)
+    await revoke_all_sessions(db, user.id)
+    await db.flush()
+    return await login_user(db, user.email, new_password)
+
+
 async def refresh_access_token(db: AsyncSession, refresh_token: str) -> dict:
     token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
     result = await db.execute(

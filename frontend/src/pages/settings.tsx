@@ -19,7 +19,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Trash2, Plus, Chrome, ExternalLink, Copy, AlertTriangle, Save, User, Mail } from "lucide-react";
+import { Trash2, Plus, Chrome, ExternalLink, Copy, AlertTriangle, Save, User, Mail, KeyRound } from "lucide-react";
 import { PageTitle } from "@/components/page-title";
 import { CityAutocomplete } from "@/components/city-autocomplete";
 import { AVATAR_PRESETS, presetAvatarSvg } from "@/lib/avatars";
@@ -33,6 +33,7 @@ export default function SettingsPage() {
       <PageTitle title="Settings" />
       <h1 className="text-2xl font-bold">Settings</h1>
       <ProfileCard />
+      <PasswordCard />
       <BoardsCard />
       <ExtensionCard />
       <DeleteAccountCard />
@@ -250,6 +251,98 @@ function ProfileCard() {
         <Button onClick={() => save.mutate()} disabled={save.isPending}>
           <Save className="mr-1.5 h-4 w-4" /> {save.isPending ? "Saving..." : "Save profile"}
         </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+function PasswordCard() {
+  const qc = useQueryClient();
+  const { data: profile } = useQuery({ queryKey: ["me"], queryFn: () => usersApi.getMe() });
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const hasPassword = !!profile?.has_password;
+
+  const reset = () => {
+    setOpen(false);
+    setCurrent("");
+    setNext("");
+    setConfirm("");
+  };
+
+  const save = useMutation({
+    mutationFn: () => usersApi.setPassword(next, hasPassword ? current : undefined),
+    onSuccess: (res) => {
+      // Every other session was signed out; keep this one with the fresh tokens.
+      localStorage.setItem("access_token", res.access_token);
+      localStorage.setItem("refresh_token", res.refresh_token);
+      toast.success(hasPassword ? "Password changed" : "Password set. You can now sign in with your email and password too.");
+      reset();
+      qc.invalidateQueries({ queryKey: ["me"] });
+    },
+    onError: (e: any) => {
+      const d = e?.response?.data?.detail;
+      toast.error(typeof d === "string" ? d : Array.isArray(d) ? String(d[0]?.msg ?? "Failed") : "Failed");
+    },
+  });
+
+  const onSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (next !== confirm) {
+      toast.error("The new passwords don't match.");
+      return;
+    }
+    save.mutate();
+  };
+
+  if (!profile) return null;
+
+  const methods = [profile.google_linked && "Google", hasPassword && "email and password"].filter(Boolean).join(" or ");
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2"><KeyRound className="h-4 w-4" /> Sign-in & password</CardTitle>
+        <CardDescription>
+          You sign in with {methods || "Google"} ({profile.email}).
+          {!hasPassword && " Set a password to also sign in with your email, without Google. Your data stays the same either way."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {!open ? (
+          <Button variant="outline" onClick={() => setOpen(true)}>
+            {hasPassword ? "Change password" : "Set a password"}
+          </Button>
+        ) : (
+          <form onSubmit={onSubmit} className="max-w-sm space-y-3">
+            {hasPassword && (
+              <div className="space-y-1.5">
+                <Label htmlFor="current_password">Current password</Label>
+                <Input id="current_password" type="password" autoComplete="current-password" required
+                  value={current} onChange={(e) => setCurrent(e.target.value)} />
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="new_password">New password</Label>
+              <Input id="new_password" type="password" autoComplete="new-password" required minLength={8} maxLength={128}
+                value={next} onChange={(e) => setNext(e.target.value)} />
+              <p className="text-xs text-muted-foreground">At least 8 characters. Other devices will be signed out.</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="confirm_new_password">Confirm new password</Label>
+              <Input id="confirm_new_password" type="password" autoComplete="new-password" required minLength={8} maxLength={128}
+                value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" disabled={save.isPending}>
+                {save.isPending ? "Saving..." : hasPassword ? "Change password" : "Set password"}
+              </Button>
+              <Button type="button" variant="ghost" onClick={reset}>Cancel</Button>
+            </div>
+          </form>
+        )}
       </CardContent>
     </Card>
   );

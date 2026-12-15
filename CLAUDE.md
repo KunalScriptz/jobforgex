@@ -71,7 +71,8 @@ Self-hosted job search command center. Docker Compose monolith with React fronte
 - Frontend callback: `new_user=1` param routes to `/onboarding`, otherwise `/jobs`
 - `/auth` offers Google and email/password (sign in, create account, forgot password); `/auth/reset-password` and `/auth/verify-email` are the emailed-link pages
 - **One account per email** (lookups are case-insensitive via `services/auth.py:get_user_by_email`, new emails stored lowercase). `/register` never attaches a password to an existing account (409, takeover risk); a Google user gets a password only through the forgot-password link, which also marks the email verified and revokes all sessions. Google sign-in on an existing email links to that row (all data kept) but **drops the password and sessions if the email was never verified** (pre-hijacking), and refuses to link if Google says the email is unverified
-- Rate limits (Redis, fail open): login 10/15 min, register 5/h, forgot-password 3/h, all per email. Tests: `tests/test_auth_db.py`
+- Settings "Sign-in & password" card: `PUT /users/me/password` (`services/auth.py:set_password`) sets a first password on a Google account (signed-in session + verified email is enough) or changes one (needs the current password); either way it revokes all sessions, returns fresh tokens for this one, and emails `password_changed`. `GET /users/me` returns `has_password` / `google_linked`
+- Rate limits (Redis, fail open): login 10/15 min, register 5/h, forgot-password 3/h, all per email; set-password 5/15 min per user. Tests: `tests/test_auth_db.py`
 
 ## Onboarding
 

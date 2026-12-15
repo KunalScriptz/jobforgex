@@ -229,7 +229,7 @@ export default function AuthPage() {
             )}
           </p>
           <p className="text-center text-xs text-muted-foreground">
-            Signed up with Google before? Use the same email: "Forgot password?" sets a password for that account, and all your data stays.
+            Signed up with Google before? Use the same email: "Forgot password?" (or Settings, once signed in with Google) sets a password for that account, and all your data stays.
           </p>
         </CardContent>
       </Card>
