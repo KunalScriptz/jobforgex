@@ -3,7 +3,7 @@ import uuid
 import hashlib
 import httpx
 from datetime import datetime, timedelta, timezone
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from jose import jwt, JWTError
 
@@ -13,6 +13,21 @@ from app.models.user_role import UserRole
 from app.models.workspace import Workspace
 from app.models.subscription import Subscription
 from app.services.instance_settings import check_signup_allowed
+
+
+def normalize_email(email: str) -> str:
+    return (email or "").strip().lower()
+
+
+async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
+    """Case-insensitive lookup, so `Foo@Gmail.com` (password) and `foo@gmail.com` (Google) are
+    the same account. Emails are stored lowercase from now on; older rows may not be."""
+    result = await db.execute(select(User).where(func.lower(User.email) == normalize_email(email)).limit(1))
+    return result.scalar_one_or_none()
+
+
+async def revoke_all_sessions(db: AsyncSession, user_id: uuid.UUID) -> None:
+    await db.execute(delete(RefreshToken).where(RefreshToken.user_id == user_id))
 
 
 def hash_password(password: str) -> str:
@@ -105,16 +120,28 @@ def decode_digest_unsubscribe_token(token: str) -> str | None:
     return sub
 
 
+class AccountExistsError(ValueError):
+    pass
+
+
 async def register_user(db: AsyncSession, email: str, password: str, full_name: str | None = None) -> dict:
-    existing = await db.execute(select(User).where(User.email == email))
-    if existing.scalar_one_or_none():
-        raise ValueError("A user with this email already exists")
+    email = normalize_email(email)
+    existing = await get_user_by_email(db, email)
+    if existing:
+        # Never attach a password to an existing account here: that would let anyone who knows
+        # an address take over its (Google) account. Owning the inbox is proven via the reset link.
+        if existing.google_id and not existing.password_hash:
+            raise AccountExistsError(
+                "This email already has an account (signed up with Google). Sign in with Google, "
+                "or use 'Forgot password' to set a password for it."
+            )
+        raise AccountExistsError("An account with this email already exists. Sign in instead.")
     await check_signup_allowed(db, email)
 
     user = User(
         email=email,
         password_hash=hash_password(password),
-        full_name=full_name,
+        full_name=(full_name or "").strip() or None,
     )
     db.add(user)
     await db.flush()
@@ -140,13 +167,16 @@ async def register_user(db: AsyncSession, email: str, password: str, full_name: 
 
 
 async def login_user(db: AsyncSession, email: str, password: str) -> dict:
-    result = await db.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
+    user = await get_user_by_email(db, email)
     if not user:
         raise ValueError("Invalid email or password")
     if not user.password_hash:
         raise ValueError("This account was created with Google Sign-In. Please sign in with Google, or use 'Forgot password' to set a password.")
-    if not verify_password(password, user.password_hash):
+    try:
+        ok = verify_password(password, user.password_hash)
+    except ValueError:  # a malformed hash (e.g. a placeholder) is a failed login, not a 500
+        ok = False
+    if not ok:
         raise ValueError("Invalid email or password")
 
     role = await resolve_role(db, user)
@@ -269,8 +299,7 @@ async def verify_email(db: AsyncSession, token: str) -> bool:
 
 
 async def create_password_reset_token(db: AsyncSession, email: str) -> str | None:
-    result = await db.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
+    user = await get_user_by_email(db, email)
     if not user:
         return None
 
@@ -301,6 +330,17 @@ async def reset_password(db: AsyncSession, token: str, new_password: str) -> boo
     user = user_result.scalar_one_or_none()
     if user:
         user.password_hash = hash_password(new_password)
+        # Following the emailed link proves the person owns the inbox.
+        if not user.email_verified:
+            user.email_verified = True
+            user.verified_at = datetime.now(timezone.utc)
+        # Sign out every existing session and kill any other outstanding reset links.
+        await revoke_all_sessions(db, user.id)
+        await db.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used == False)  # noqa: E712
+            .values(used=True)
+        )
     await db.flush()
     return True
 
@@ -351,9 +391,17 @@ async def google_auth_user(db: AsyncSession, code: str) -> dict:
     is_new = False
 
     if not user:
-        result = await db.execute(select(User).where(User.email == email))
-        user = result.scalar_one_or_none()
+        user = await get_user_by_email(db, email)
+        if user and not email_verified:
+            raise ValueError("Google has not verified this email address, so it can't be linked to the existing account.")
         if user:
+            # Linking Google to an existing email/password account: same user row, so all data
+            # stays. If that password account never verified its email, the password may have
+            # been set by someone who doesn't own the inbox (account pre-hijacking), so drop it
+            # and its sessions; the real owner can set a new one with 'Forgot password'.
+            if not user.email_verified and user.password_hash:
+                user.password_hash = ""
+                await revoke_all_sessions(db, user.id)
             user.google_id = google_id
             user.avatar_url = picture
             if not user.full_name and name:
@@ -365,7 +413,7 @@ async def google_auth_user(db: AsyncSession, code: str) -> dict:
         else:
             await check_signup_allowed(db, email)
             user = User(
-                email=email,
+                email=normalize_email(email),
                 password_hash="",
                 full_name=name,
                 google_id=google_id,

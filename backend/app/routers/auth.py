@@ -77,23 +77,44 @@ async def _alert_admins_signup_blocked(db: AsyncSession, blocked: SignupBlockedE
         logging.getLogger(__name__).exception("admin blocked-signup alert failed")
 
 
+def _too_many(msg: str = "Too many attempts. Please wait a few minutes and try again.") -> HTTPException:
+    return HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=msg)
+
+
 @router.post("/register", response_model=TokenResponse)
 async def register(data: UserRegister, db: AsyncSession = Depends(get_db)):
+    email = auth_service.normalize_email(data.email)
+    if not await ratelimit.allow(f"register:{email}", 5, 3600):
+        raise _too_many()
     try:
-        user_data = await auth_service.register_user(db, data.email, data.password, data.full_name)
+        user_data = await auth_service.register_user(db, email, data.password, data.full_name)
     except SignupBlockedError as e:
+        await _alert_admins_signup_blocked(db, e)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
-    result = await auth_service.login_user(db, data.email, data.password)
+    result = await auth_service.login_user(db, email, data.password)
+
+    # Verification link: proves the inbox is theirs (needed for admin rights, and keeps the
+    # account if they later sign in with Google using the same address).
+    token = await auth_service.create_email_verification_token(db, uuid_mod.UUID(user_data["id"]))
+    frontend_url = settings.FRONTEND_URL
+    _send_email_background(
+        email, "email_verification", verification_url=f"{frontend_url}/auth/verify-email?token={token}"
+    )
+    _send_email_background(email, "welcome", frontend_url=frontend_url)
+    await _alert_admins_new_signup(db, user_data)
     return result
 
 
 @router.post("/login", response_model=TokenResponse)
 async def login(data: UserLogin, db: AsyncSession = Depends(get_db)):
+    email = auth_service.normalize_email(data.email)
+    if not await ratelimit.allow(f"login:{email}", 10, 900):
+        raise _too_many()
     try:
-        return await auth_service.login_user(db, data.email, data.password)
+        return await auth_service.login_user(db, email, data.password)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e))
 
@@ -114,11 +135,15 @@ async def logout(data: RefreshRequest, db: AsyncSession = Depends(get_db)):
 
 @router.post("/forgot-password")
 async def forgot_password(data: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
-    token = await auth_service.create_password_reset_token(db, data.email)
+    email = auth_service.normalize_email(data.email)
+    if not await ratelimit.allow(f"forgot:{email}", 3, 3600):
+        raise _too_many("Too many reset requests for this email. Check your inbox (and spam), or try again in an hour.")
+    token = await auth_service.create_password_reset_token(db, email)
     if token:
         frontend_url = settings.FRONTEND_URL
         reset_url = f"{frontend_url}/auth/reset-password?token={token}"
-        await send_email(data.email, "password_reset", reset_url=reset_url)
+        # Background send: same response time whether or not the account exists.
+        _send_email_background(email, "password_reset", reset_url=reset_url)
     return {"ok": True, "message": "If the email exists, a reset link has been sent."}
 
 

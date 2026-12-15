@@ -11,7 +11,7 @@ Self-hosted job search command center. Docker Compose monolith with React fronte
 | DB | PostgreSQL 17 (port 5433), Redis 8 (6380), MinIO (9002/9003) |
 | Jobs | Celery + Celery Beat (Redis broker), LaTeX via latex-server (5959) |
 | AI | DeepSeek API (httpx, retries 3× on 503/429) |
-| Auth | Google OAuth 2.0 only (no email/password signup in frontend) |
+| Auth | Google OAuth 2.0 + email/password (one account per email, either method) |
 | Email | Gmail SMTP (port 465), sent via background daemon thread (not Celery-dependent) |
 
 ## Services & Ports
@@ -69,7 +69,9 @@ Self-hosted job search command center. Docker Compose monolith with React fronte
 
 - Google OAuth users have `password_hash=""` — login checks this before bcrypt to avoid "Invalid salt"
 - Frontend callback: `new_user=1` param routes to `/onboarding`, otherwise `/jobs`
-- Backend `/register` and `/login` kept for API compat but frontend only shows Google sign-in
+- `/auth` offers Google and email/password (sign in, create account, forgot password); `/auth/reset-password` and `/auth/verify-email` are the emailed-link pages
+- **One account per email** (lookups are case-insensitive via `services/auth.py:get_user_by_email`, new emails stored lowercase). `/register` never attaches a password to an existing account (409, takeover risk); a Google user gets a password only through the forgot-password link, which also marks the email verified and revokes all sessions. Google sign-in on an existing email links to that row (all data kept) but **drops the password and sessions if the email was never verified** (pre-hijacking), and refuses to link if Google says the email is unverified
+- Rate limits (Redis, fail open): login 10/15 min, register 5/h, forgot-password 3/h, all per email. Tests: `tests/test_auth_db.py`
 
 ## Onboarding
 
