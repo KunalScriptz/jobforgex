@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, Sparkles, Wrench, CircleCheck, Megaphone } from "lucide-react";
 import { PageTitle } from "@/components/page-title";
 import { cn } from "@/lib/utils";
+import { LATEST_RELEASE } from "@/lib/releases";
 
 type EntryType = "feature" | "improvement" | "fix";
 
@@ -39,6 +40,28 @@ const TYPE_META: Record<EntryType, { label: string; badge: string; icon: React.R
 };
 
 const MONTHS: Month[] = [
+  {
+    id: "2026-12",
+    label: LATEST_RELEASE.month,
+    dot: "bg-violet-500",
+    border: "border-violet-500/40",
+    entries: [
+      // The latest update (also shown once as a popup): see lib/releases.ts.
+      ...LATEST_RELEASE.items.map((i) => ({ date: LATEST_RELEASE.date, ...i })),
+      {
+        date: "Dec 15",
+        type: "feature",
+        title: "Sign in with email and password",
+        description: "Besides Google, you can now create an account and sign in with your email and a password, including a forgot-password link. One email is always one account, whichever way you sign in.",
+      },
+      {
+        date: "Dec 15",
+        type: "feature",
+        title: "Set or change your password",
+        description: "Signed up with Google? Add a password in Settings → Sign-in & password to also sign in with your email. You can change it there too.",
+      },
+    ],
+  },
   {
     id: "2026-09",
     label: "September 2026",

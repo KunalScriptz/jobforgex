@@ -9,6 +9,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { useAuth } from "@/context/auth-context";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useTour } from "@/components/tour";
+import { WhatsNewPopup } from "@/components/whats-new-popup";
 import { useIsAdmin } from "@/hooks/use-admin";
 import { useFeatures } from "@/hooks/use-features";
 import { usersApi } from "@/api/users";
@@ -96,6 +97,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <main className="flex-1 overflow-x-hidden">{children}</main>
+      <WhatsNewPopup />
     </div>
   );
 }
