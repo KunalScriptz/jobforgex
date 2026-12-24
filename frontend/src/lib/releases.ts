@@ -114,7 +114,7 @@ const DEC_24_3: Release = {
       type: "feature",
       title: "Click a number to see those jobs",
       description:
-        "Every stats tile on the Job Board is now a filter: click Rejections, Applied, Replies or any other number to show exactly the jobs it counted for the chosen period. Click it again, or Show all jobs, to go back.",
+        "Every stats tile on the Job Board is now a filter: click Rejections, Applied or any other number to show exactly the jobs it counted for the chosen period. Click it again, or Show all jobs, to go back.",
     },
     {
       type: "feature",
@@ -125,5 +125,31 @@ const DEC_24_3: Release = {
   ],
 };
 
-export const RELEASES: Release[] = [DEC_24_3, DEC_24_2, DEC_24];
+const DEC_24_4: Release = {
+  id: "2026-12-24.4",
+  date: "Dec 24",
+  month: "December 2026",
+  items: [
+    {
+      type: "improvement",
+      title: "Company search in the Chrome extension",
+      description:
+        "The extension's Company field now suggests companies with their logos, the same way Add job does on your board. Pasting a company's website (like solumn.ai) fills its name.",
+    },
+    {
+      type: "improvement",
+      title: "Simpler stats",
+      description:
+        "Each stat tile now shows just one number for the period you pick. The Replies tile and the comparison with the previous period are gone.",
+    },
+    {
+      type: "fix",
+      title: "Chrome extension 1.5.1 loads again",
+      description:
+        "Loading 1.5.1 failed with \"Invalid value for 'web_accessible_resources[0]'\". Download the extension again from Settings and it loads.",
+    },
+  ],
+};
+
+export const RELEASES: Release[] = [DEC_24_4, DEC_24_3, DEC_24_2, DEC_24];
 export const LATEST_RELEASE = RELEASES[0];

@@ -97,3 +97,20 @@
 #jobforge-panel .jf-sel-row { display:flex !important; flex-wrap:wrap !important; align-items:center !important; gap:4px !important; color:#64748b !important; }
 #jobforge-panel button.jf-chip { flex:none !important; padding:2px 8px !important; border-radius:999px !important; background:white !important; color:#0f172a !important; border:1px solid #cbd5e1 !important; font-size:11px !important; font-weight:500 !important; }
 #jobforge-panel button.jf-chip:hover { border-color:#0f172a !important; }
+
+/* Company suggestions under the Company field */
+#jobforge-panel .jf-opts { margin-top:4px !important; border:1px solid #e2e8f0 !important; border-radius:8px !important; overflow:hidden !important; background:white !important; }
+#jobforge-panel .jf-opts[hidden] { display:none !important; }
+#jobforge-panel .jf-opts button {
+  display:flex !important; align-items:center !important; gap:8px !important; width:100% !important;
+  background:white !important; color:#0f172a !important; border:none !important; border-radius:0 !important;
+  padding:6px 8px !important; font-weight:500 !important; font-size:12px !important; text-align:left !important; flex:none !important;
+}
+#jobforge-panel .jf-opts button:hover, #jobforge-panel .jf-opts button.active { background:#f1f5f9 !important; }
+#jobforge-panel .jf-logo {
+  width:20px !important; height:20px !important; flex:none !important; border-radius:4px !important; background:#e2e8f0 !important;
+  color:#475569 !important; font-size:10px !important; font-weight:700 !important; display:flex !important; align-items:center !important; justify-content:center !important; overflow:hidden !important;
+}
+#jobforge-panel .jf-logo img { width:20px !important; height:20px !important; object-fit:contain !important; background:white !important; }
+#jobforge-panel .jf-opt-name { flex:1 !important; overflow:hidden !important; text-overflow:ellipsis !important; white-space:nowrap !important; }
+#jobforge-panel .jf-opt-domain { color:#94a3b8 !important; font-size:11px !important; font-weight:400 !important; }

@@ -78,9 +78,9 @@ jobs:
           DIGEST_ENABLED=${{ secrets.DIGEST_ENABLED }}
           SCHEDULED_EMAILS_ENABLED=${{ secrets.SCHEDULED_EMAILS_ENABLED }}
           ADMIN_EMAILS=${{ secrets.ADMIN_EMAILS }}
-          FEATURE_PIPELINE=${{ secrets.FEATURE_PIPELINE }}
-          FEATURE_GMAIL=${{ secrets.FEATURE_GMAIL }}
-          FEATURE_DISCOVERY=${{ secrets.FEATURE_DISCOVERY }}
+          FEATURE_PIPELINE=${{ vars.FEATURE_PIPELINE || secrets.FEATURE_PIPELINE }}
+          FEATURE_GMAIL=${{ vars.FEATURE_GMAIL || secrets.FEATURE_GMAIL }}
+          FEATURE_DISCOVERY=${{ vars.FEATURE_DISCOVERY || secrets.FEATURE_DISCOVERY }}
           DISCOVERY_PROXIES=${{ secrets.DISCOVERY_PROXIES }}
           EOF
 

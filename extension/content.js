@@ -853,6 +853,142 @@
     }, 0);
   }
 
+  // ---- Company suggestions (same sources as the board's "Add job": Clearbit, then Wikidata) ----
+  const companyCache = new Map();
+
+  async function clearbitSuggest(q) {
+    try {
+      const r = await fetch(`https://autocomplete.clearbit.com/v1/companies/suggest?query=${encodeURIComponent(q)}`);
+      if (!r.ok) return [];
+      const arr = await r.json();
+      return Array.isArray(arr) ? arr.slice(0, 6).map((c) => ({ name: c.name, domain: c.domain })) : [];
+    } catch (_) { return []; }
+  }
+
+  async function wikidataSuggest(q) {
+    const W = "https://www.wikidata.org/w/api.php";
+    try {
+      const r = await fetch(`${W}?action=wbsearchentities&search=${encodeURIComponent(q)}&language=en&uselang=en&type=item&limit=3&format=json&origin=*`);
+      if (!r.ok) return [];
+      const hits = ((await r.json()) || {}).search || [];
+      const rows = await Promise.all(hits.slice(0, 3).map(async (h) => {
+        try {
+          const c = await fetch(`${W}?action=wbgetclaims&entity=${h.id}&property=P856&format=json&origin=*`);
+          const site = (((((await c.json()) || {}).claims || {}).P856 || [])[0] || {}).mainsnak?.datavalue?.value;
+          const domain = typeof site === "string" ? new URL(site).hostname.replace(/^www\./, "").toLowerCase() : "";
+          return domain && h.label ? { name: h.label, domain } : null;
+        } catch (_) { return null; }
+      }));
+      return rows.filter(Boolean);
+    } catch (_) { return []; }
+  }
+
+  /** A pasted company website ("https://solumn.ai/") becomes one local suggestion. */
+  function companyFromTypedUrl(q) {
+    const m = String(q).trim().match(/^(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:[\/?#].*)?$/i);
+    if (!m || !/[\/.]/.test(q) || /\s/.test(q.trim())) return null;
+    const domain = m[1].toLowerCase();
+    if (!/^(https?:\/\/|www\.)/i.test(q.trim()) && !/\.(ai|io|com|co|in|dev|app|tech|net|org|xyz)$/i.test(domain)) return null;
+    const name = brandFromDomain(domain);
+    return name ? { name, domain } : null;
+  }
+
+  async function companySuggestions(q) {
+    const key = q.toLowerCase();
+    if (companyCache.has(key)) return companyCache.get(key);
+    const cb = await clearbitSuggest(q);
+    const exact = cb.some((c) => (c.name || "").toLowerCase() === key);
+    const wd = exact || q.length < 3 ? [] : await wikidataSuggest(q);
+    const seen = new Set();
+    const out = [];
+    for (const c of [...cb, ...wd]) {
+      const k = (c.domain || c.name || "").toLowerCase();
+      if (!c.name || seen.has(k)) continue;
+      seen.add(k);
+      out.push(c);
+    }
+    const result = out.slice(0, 6);
+    if (companyCache.size > 100) companyCache.clear();
+    companyCache.set(key, result);
+    return result;
+  }
+
+  function setupCompanySuggest(input) {
+    const list = document.createElement("div");
+    list.className = "jf-opts";
+    list.setAttribute("role", "listbox");
+    list.hidden = true;
+    input.insertAdjacentElement("afterend", list);
+    input.setAttribute("autocomplete", "off");
+    let items = [];
+    let active = -1;
+    let timer = null;
+    let seq = 0;
+
+    const hide = () => { list.hidden = true; items = []; active = -1; };
+    const pick = (c) => { input.value = c.name; hide(); };
+    const highlight = () => list.querySelectorAll("button").forEach((b, i) => b.classList.toggle("active", i === active));
+
+    const render = (rows) => {
+      items = rows;
+      active = -1;
+      list.textContent = "";
+      if (!rows.length) { list.hidden = true; return; }
+      rows.forEach((c) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("role", "option");
+        const logo = document.createElement("span");
+        logo.className = "jf-logo";
+        logo.textContent = (c.name || "?").trim().charAt(0).toUpperCase();
+        if (c.domain) {
+          const img = document.createElement("img");
+          img.alt = "";
+          img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(c.domain)}&sz=64`;
+          // Google's 16px "no icon" globe means there is no real logo: keep the initial.
+          img.onload = () => { if (img.naturalWidth > 16) { logo.textContent = ""; logo.appendChild(img); } };
+          img.onerror = () => {};
+        }
+        const name = document.createElement("span");
+        name.className = "jf-opt-name";
+        name.textContent = c.name;
+        const dom = document.createElement("span");
+        dom.className = "jf-opt-domain";
+        dom.textContent = c.domain || "";
+        b.append(logo, name, dom);
+        // pointerdown so the pick lands before the input's blur hides the list
+        b.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(c); });
+        list.appendChild(b);
+      });
+      list.hidden = false;
+    };
+
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      const q = input.value.trim();
+      const fromUrl = companyFromTypedUrl(q);
+      if (fromUrl) { render([fromUrl]); return; }
+      if (q.length < 2) { hide(); return; }
+      const mine = ++seq;
+      timer = setTimeout(async () => {
+        const rows = await companySuggestions(q);
+        if (mine === seq && panel && document.activeElement === input) render(rows);
+      }, 250);
+    });
+    input.addEventListener("paste", () => setTimeout(() => {
+      const fromUrl = companyFromTypedUrl(input.value);
+      if (fromUrl) pick(fromUrl);
+    }, 0));
+    input.addEventListener("keydown", (e) => {
+      if (list.hidden || !items.length) return;
+      if (e.key === "ArrowDown") { e.preventDefault(); active = (active + 1) % items.length; highlight(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); active = (active - 1 + items.length) % items.length; highlight(); }
+      else if (e.key === "Enter" && active >= 0) { e.preventDefault(); pick(items[active]); }
+      else if (e.key === "Escape") { e.stopPropagation(); hide(); }
+    });
+    input.addEventListener("blur", () => setTimeout(hide, 120));
+  }
+
   function openPanel(initialSelection) {
     const data = scrape();
     lastApplied = null;
@@ -867,7 +1003,7 @@
       <h3>Save this job</h3>
       ${hint}
       <div class="jf-selbar" id="jf-selbar" hidden></div>
-      <div class="field"><label>Company</label><input id="jf-company" name="jf-company" autocomplete="on" /></div>
+      <div class="field"><label>Company</label><input id="jf-company" name="jf-company" autocomplete="off" placeholder="Search, or paste the company website" /></div>
       <div class="field"><label>Title</label><input id="jf-title" name="jf-title" autocomplete="on" /></div>
       <div class="field"><label>Location</label><input id="jf-location" name="jf-location" autocomplete="on" list="jf-location-list" placeholder="e.g. Remote · Bengaluru, IN" /></div>
       <datalist id="jf-location-list"></datalist>
@@ -885,6 +1021,7 @@
     panel.querySelector("#jf-location").value = data.location || "";
     panel.querySelector("#jf-url").value = data.url;
     panel.querySelector("#jf-desc").value = data.description || "";
+    setupCompanySuggest(panel.querySelector("#jf-company"));
     // Location suggestions: prior saves + common job locations. The <datalist> filters as you type.
     const SEED_LOCATIONS = [
       "Remote", "Remote, India", "Remote, US", "Remote, EU", "Hybrid",
@@ -1170,6 +1307,7 @@
   const WHATS_NEW = [
     "Works in Gmail and Google Drive: open a job email and press the JobForge button.",
     "Select text on the page to fill a field (title, company, location or description).",
+    "Company search with logos, like on your board. Pasting a company's website works too.",
     "A smaller button: drag it anywhere, or hover and press × to hide it until you refresh.",
     "Fixed: the button's icon now shows, and job emails give cleaner titles and companies.",
   ];

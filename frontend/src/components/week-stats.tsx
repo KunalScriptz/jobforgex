@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Bookmark, Briefcase, FileText, MessageSquareReply, ThumbsDown, Trophy } from "lucide-react";
+import { Bookmark, Briefcase, FileText, ThumbsDown, Trophy } from "lucide-react";
 
 import { jobsApi, type PeriodStats, type StatsPeriod, type WeekCounts } from "@/api/jobs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -15,10 +15,10 @@ const PERIODS: { value: StatsPeriod; label: string }[] = [
   { value: "all_time", label: "All time" },
 ];
 
+// One number per tile: no Replies tile and no change-vs-previous line, which read as confusing.
 const TILES: { key: keyof WeekCounts; label: string; icon: any; accent: string }[] = [
   { key: "saved", label: "Saved", icon: Bookmark, accent: "text-sky-500" },
   { key: "applied", label: "Applied", icon: FileText, accent: "text-violet-500" },
-  { key: "replied", label: "Replies", icon: MessageSquareReply, accent: "text-teal-500" },
   { key: "interviews", label: "Interviews", icon: Briefcase, accent: "text-amber-500" },
   { key: "offers", label: "Offers", icon: Trophy, accent: "text-emerald-500" },
   { key: "rejected", label: "Rejections", icon: ThumbsDown, accent: "text-rose-500" },
@@ -42,8 +42,8 @@ export function metricLabel(metric: keyof WeekCounts): string {
   return TILES.find((t) => t.key === metric)?.label ?? metric;
 }
 
-/** Stats strip on the dashboard for a chosen period (workspace timezone), next to the previous
- *  period of the same kind. Each tile is a toggle that filters the board to the jobs it counted.
+/** Stats strip on the dashboard for a chosen period (workspace timezone).
+ *  Each tile is a toggle that filters the board to the jobs it counted.
  *  Lives under the ["jobs"] query key so any job change refreshes it. */
 export function WeekStats({
   period,
@@ -77,22 +77,14 @@ export function WeekStats({
             {PERIODS.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}
           </SelectContent>
         </Select>
-        {data?.previous_label && <span className="text-xs text-muted-foreground">compared with {data.previous_label}</span>}
-        <span className="hidden text-xs text-muted-foreground md:inline">· click a number to see those jobs</span>
+                <span className="hidden text-xs text-muted-foreground md:inline">· click a number to see those jobs</span>
         <div className="ml-auto flex items-center gap-3">
           {extra}
-          {data && data.reply_rate !== null && (
-            <span className="text-xs text-muted-foreground">
-              Reply rate: <span className="font-medium text-foreground">{Math.round(data.reply_rate * 100)}%</span>
-            </span>
-          )}
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {TILES.map(({ key, label, icon: Icon, accent }) => {
           const now = data?.current[key];
-          const before = data?.previous?.[key];
-          const d = now !== undefined && before !== undefined ? now - before : null;
           const active = activeMetric === key;
           return (
             <button
@@ -110,9 +102,6 @@ export function WeekStats({
                 {label}
               </div>
               <div className="text-2xl font-semibold tabular-nums">{now ?? "–"}</div>
-              <div className="text-[11px] text-muted-foreground">
-                {d === null ? "\u00a0" : d === 0 ? "no change" : `${d > 0 ? "+" : ""}${d}`}
-              </div>
             </button>
           );
         })}
