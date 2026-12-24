@@ -45,6 +45,19 @@ const COLUMNS: { id: Status; label: string; icon: any; accent: string }[] = [
   { id: "rejected",  label: "Rejected",  icon: ThumbsDown, accent: "text-rose-500" },
 ];
 
+// The backend tracks finer stages than the board shows (services/job_state.py). Each one lives in the
+// column it belongs to, so e.g. a job Gmail marked "screening" sits under Applied, not Wishlist.
+const SUB_STAGES: Record<string, { column: Status; label: string }> = {
+  acknowledged: { column: "applied", label: "Acknowledged" },
+  screening: { column: "applied", label: "Screening" },
+  negotiating: { column: "offer", label: "Negotiating" },
+};
+
+function columnOf(status: string | undefined): Status {
+  if (status && SUB_STAGES[status]) return SUB_STAGES[status].column;
+  return COLUMNS.some((c) => c.id === status) ? (status as Status) : "wishlist";
+}
+
 export default function JobsPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
@@ -122,7 +135,7 @@ export default function JobsPage() {
 
   const byStatus = useMemo(() => {
     const m: Record<Status, any[]> = { wishlist: [], applied: [], interview: [], offer: [], rejected: [] };
-    for (const j of filtered) (m[j.status as Status] ?? m.wishlist).push(j);
+    for (const j of filtered) m[columnOf(j.status)].push(j);
     // Apply saved order per column: known ids first (in saved order), then new ids by created_at.
     (Object.keys(m) as Status[]).forEach((s) => {
       const mode = sortMap[s] ?? "manual";
@@ -225,21 +238,21 @@ export default function JobsPage() {
       (Object.keys(next) as Status[]).forEach((s) => { next[s] = (next[s] ?? []).filter((x) => x !== activeIdStr); });
       next[targetStatus] = [...(next[targetStatus] ?? []), activeIdStr];
       persistOrder(next);
-      if (activeJob.status !== targetStatus) move.mutate({ id: activeIdStr, status: targetStatus });
+      if (columnOf(activeJob.status) !== targetStatus) move.mutate({ id: activeIdStr, status: targetStatus });
       return;
     }
 
     // Dropped on another card → reorder (same column) or insert (cross column).
     const overJob = filtered.find((j: any) => j.id === overId);
     if (!overJob) return;
-    const targetStatus = overJob.status as Status;
+    const targetStatus = columnOf(overJob.status);
 
     const next = { ...orderMap };
     const currentIdsForTarget = byStatus[targetStatus].map((j: any) => j.id);
     // Remove active from every column first.
     (Object.keys(next) as Status[]).forEach((s) => { next[s] = (next[s] ?? []).filter((x) => x !== activeIdStr); });
 
-    if (activeJob.status === targetStatus) {
+    if (columnOf(activeJob.status) === targetStatus) {
       const oldIndex = currentIdsForTarget.indexOf(activeIdStr);
       const newIndex = currentIdsForTarget.indexOf(overId);
       next[targetStatus] = arrayMove(currentIdsForTarget, oldIndex, newIndex);
@@ -534,6 +547,11 @@ function JobCard({
         <CompanyLogo company={job.company} domain={job.company_domain} url={job.url} size={26} />
         <div className="min-w-0 flex-1">
       <div className="mb-1 text-sm font-semibold leading-tight">{job.title}</div>
+      {SUB_STAGES[job.status] && (
+        <span className="mb-1 inline-block rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+          {SUB_STAGES[job.status].label}
+        </span>
+      )}
       <div className="text-xs text-muted-foreground">{job.company}</div>
       {job.location && <div className="text-[11px] text-muted-foreground/80">{job.location}</div>}
         </div>

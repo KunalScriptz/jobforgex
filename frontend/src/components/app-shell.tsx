@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { ListTodo, Wand2, FileText, ClipboardCheck, Settings, Sparkles, LogOut, Map, ShieldCheck, Radar } from "lucide-react";
+import { ListTodo, FileText, ClipboardCheck, Settings, Sparkles, LogOut, Map, ShieldCheck, Radar } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import logoImg from "@/assets/logo.png";
@@ -17,7 +17,6 @@ import { UserAvatar } from "@/components/user-avatar";
 
 const NAV = [
   { to: "/jobs", label: "Jobs", icon: ListTodo, tour: "nav-jobs" },
-  { to: "/generate", label: "Generate", icon: Wand2, tour: "nav-generate" },
   { to: "/resumes", label: "Resume", icon: FileText, tour: "nav-resumes" },
   { to: "/checker", label: "Checker", icon: ClipboardCheck, tour: "nav-checker" },
   { to: "/settings", label: "Settings", icon: Settings, tour: "nav-settings" },

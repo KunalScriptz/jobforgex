@@ -81,6 +81,9 @@ export const jobsApi = {
     apiClient.delete(`/api/v1/jobs/artifacts/${artifactId}`).then((r) => r.data),
 
   getStats: () => apiClient.get<JobStats>("/api/v1/jobs/stats").then((r) => r.data),
+
+  getPeriodStats: (period: StatsPeriod) =>
+    apiClient.get<PeriodStats>("/api/v1/jobs/stats/period", { params: { period } }).then((r) => r.data),
 };
 
 export interface WeekCounts {
@@ -89,6 +92,21 @@ export interface WeekCounts {
   interviews: number;
   offers: number;
   rejected: number;
+  replied: number;
+}
+
+export type StatsPeriod =
+  | "this_week" | "last_week" | "this_month" | "last_month"
+  | "last_30_days" | "last_90_days" | "this_year" | "all_time";
+
+export interface PeriodStats {
+  period: StatsPeriod;
+  label: string;
+  previous_label: string | null;
+  start: string;
+  current: WeekCounts;
+  previous: WeekCounts | null;
+  reply_rate: number | null;
 }
 
 export interface JobStats {

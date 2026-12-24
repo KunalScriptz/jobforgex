@@ -286,8 +286,8 @@ async def test_stats_count_by_status_and_reply_rate(client, pair):
     assert set(s["by_status"]) == {"wishlist", "applied", "acknowledged", "screening", "interview", "offer", "negotiating", "rejected"}
 
     week = s["week"]["this_week"]
-    assert week == {"saved": 5, "applied": 4, "interviews": 1, "offers": 1, "rejected": 1}
-    assert s["week"]["last_week"] == {"saved": 0, "applied": 0, "interviews": 0, "offers": 0, "rejected": 0}
+    assert week == {"saved": 5, "applied": 4, "interviews": 1, "offers": 1, "rejected": 1, "replied": 3}
+    assert s["week"]["last_week"] == {"saved": 0, "applied": 0, "interviews": 0, "offers": 0, "rejected": 0, "replied": 0}
 
 
 @pytest.mark.asyncio
@@ -316,6 +316,16 @@ async def test_week_summary_counts_moves_once_and_splits_weeks(client, pair, mig
     w = (await client.get("/api/v1/jobs/stats", headers=a.headers)).json()["week"]
     assert w["this_week"]["applied"] == 1 and w["this_week"]["rejected"] == 1 and w["this_week"]["saved"] == 1
     assert w["last_week"]["applied"] == 1 and w["last_week"]["saved"] == 1 and w["last_week"]["rejected"] == 0
+
+    p = (await client.get("/api/v1/jobs/stats/period?period=last_week", headers=a.headers)).json()
+    assert p["label"] == "Last week" and p["current"]["applied"] == 1 and p["previous"]["applied"] == 0
+    p = (await client.get("/api/v1/jobs/stats/period?period=last_30_days", headers=a.headers)).json()
+    assert p["current"]["applied"] == 2 and p["current"]["rejected"] == 1 and p["current"]["replied"] == 1
+    assert p["reply_rate"] == 0.5
+    p = (await client.get("/api/v1/jobs/stats/period?period=all_time", headers=a.headers)).json()
+    assert p["current"]["saved"] == 2 and p["previous"] is None and p["previous_label"] is None
+    assert (await client.get("/api/v1/jobs/stats/period?period=forever", headers=a.headers)).status_code == 400
+    assert (await client.get("/api/v1/jobs/stats/period")).status_code in (401, 403)
 
 
 # --------------------------------------------------------------------------- overview
@@ -504,3 +514,28 @@ def test_digest_counts_moves_in_the_window_not_mere_edits(pair, migrated_db):
     assert stats["interview"] == 1
     assert stats["follow_ups_due"] == 1
     assert stats["jobs_added"] == 6
+
+
+def test_period_ranges_follow_the_workspace_calendar():
+    from app.services.metrics import PERIODS, period_range
+
+    now = datetime(2026, 3, 4, 10, 0, tzinfo=timezone.utc)  # Wednesday
+    s, e, ps, pe = period_range("this_week", now, "UTC")
+    assert s == datetime(2026, 3, 2, tzinfo=timezone.utc) and ps == datetime(2026, 2, 23, tzinfo=timezone.utc) and pe == s
+    s, e, ps, pe = period_range("this_month", now, "UTC")
+    assert s == datetime(2026, 3, 1, tzinfo=timezone.utc) and ps == datetime(2026, 2, 1, tzinfo=timezone.utc)
+    s, e, ps, pe = period_range("last_month", now, "UTC")
+    assert (s, e, ps, pe) == (
+        datetime(2026, 2, 1, tzinfo=timezone.utc), datetime(2026, 3, 1, tzinfo=timezone.utc),
+        datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 2, 1, tzinfo=timezone.utc),
+    )
+    # January: last month crosses the year.
+    s, _, ps, _ = period_range("last_month", datetime(2026, 1, 15, tzinfo=timezone.utc), "UTC")
+    assert s == datetime(2025, 12, 1, tzinfo=timezone.utc) and ps == datetime(2025, 11, 1, tzinfo=timezone.utc)
+    # India: the month starts at local midnight, 18:30 UTC the day before.
+    s, *_ = period_range("this_month", now, "Asia/Kolkata")
+    assert s == datetime(2026, 2, 28, 18, 30, tzinfo=timezone.utc)
+    s, _, ps, _ = period_range("this_year", now, "UTC")
+    assert s == datetime(2026, 1, 1, tzinfo=timezone.utc) and ps == datetime(2025, 1, 1, tzinfo=timezone.utc)
+    assert period_range("all_time", now, "UTC")[2] is None
+    assert set(PERIODS) == {"this_week", "last_week", "this_month", "last_month", "last_30_days", "last_90_days", "this_year", "all_time"}

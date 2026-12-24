@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronDown, Sparkles, Wrench, CircleCheck, Megaphone } from "lucide-react";
 import { PageTitle } from "@/components/page-title";
 import { cn } from "@/lib/utils";
-import { LATEST_RELEASE } from "@/lib/releases";
+import { RELEASES } from "@/lib/releases";
 
 type EntryType = "feature" | "improvement" | "fix";
 
@@ -42,12 +42,12 @@ const TYPE_META: Record<EntryType, { label: string; badge: string; icon: React.R
 const MONTHS: Month[] = [
   {
     id: "2026-12",
-    label: LATEST_RELEASE.month,
+    label: "December 2026",
     dot: "bg-violet-500",
     border: "border-violet-500/40",
     entries: [
-      // The latest update (also shown once as a popup): see lib/releases.ts.
-      ...LATEST_RELEASE.items.map((i) => ({ date: LATEST_RELEASE.date, ...i })),
+      // Releases announced by popup: see lib/releases.ts.
+      ...RELEASES.filter((r) => r.month === "December 2026").flatMap((r) => r.items.map((i) => ({ date: r.date, ...i }))),
       {
         date: "Dec 15",
         type: "feature",

@@ -105,6 +105,21 @@ async def job_stats(
     return await metrics_service.job_stats(db, ws_id, datetime.now(timezone.utc), ws.timezone if ws else None)
 
 
+@router.get("/stats/period")
+async def job_period_stats(
+    period: str = "this_week",
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Saved / applied / interviews / offers / rejections / replies for a named period, next to the
+    previous period of the same kind (see metrics_service.PERIODS)."""
+    if period not in metrics_service.PERIODS:
+        raise HTTPException(status_code=400, detail=f"period must be one of: {', '.join(metrics_service.PERIODS)}")
+    ws_id = await get_workspace_id(user, db)
+    ws = await workspace_service.get_workspace_for_user(db, uuid.UUID(user["user_id"]))
+    return await metrics_service.period_summary(db, ws_id, period, datetime.now(timezone.utc), ws.timezone if ws else None)
+
+
 @router.get("/events", response_model=list[JobEventOut])
 async def list_events(
     limit: int = 100,

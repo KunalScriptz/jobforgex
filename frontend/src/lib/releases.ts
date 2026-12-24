@@ -1,6 +1,6 @@
-/** The latest release, shown once as a "What's new" popup and listed first on the What's New page.
- *  To announce the next update: change `id` (any new string) and `items`, and add the old items to
- *  the What's New page's month list if they should stay there. */
+/** Releases, newest first. The newest is shown once as a "What's new" popup (per browser, keyed by
+ *  its `id`); all of them are listed on the What's New page. To announce an update, add a release at
+ *  the top with a new `id`. */
 
 export type ReleaseItemType = "feature" | "improvement" | "fix";
 
@@ -10,7 +10,14 @@ export interface ReleaseItem {
   description: string;
 }
 
-export const LATEST_RELEASE: { id: string; date: string; month: string; items: ReleaseItem[] } = {
+export interface Release {
+  id: string;
+  date: string;
+  month: string;
+  items: ReleaseItem[];
+}
+
+const DEC_24: Release = {
   id: "2026-12-24",
   date: "Dec 24",
   month: "December 2026",
@@ -65,3 +72,38 @@ export const LATEST_RELEASE: { id: string; date: string; month: string; items: R
     },
   ],
 };
+
+const DEC_24_2: Release = {
+  id: "2026-12-24.2",
+  date: "Dec 24",
+  month: "December 2026",
+  items: [
+    {
+      type: "feature",
+      title: "Stats for any period",
+      description:
+        "Pick the period for the Job Board stats: this or last week, this or last month, the last 30 or 90 days, this year or all time. Each number is compared with the period before, and a new Replies tile shows how many applications heard back.",
+    },
+    {
+      type: "improvement",
+      title: "Documents live with each job",
+      description:
+        "The separate Generate page is gone: open any job and use its Documents tab to generate a tailored resume or cover letter, with the same template choice.",
+    },
+    {
+      type: "fix",
+      title: "Jobs in the right column",
+      description:
+        "Jobs marked Acknowledged or Screening (for example by Gmail sync) now sit under Applied, and Negotiating under Offer, with a small label, instead of showing up in Wishlist.",
+    },
+    {
+      type: "fix",
+      title: "Chrome extension 1.5.1",
+      description:
+        "The floating button's icon now shows instead of a broken image, and job emails in Gmail give cleaner titles and companies, e.g. \"From Wipro - Next Step on your Python Agentic AI application\" now fills Wipro and Python Agentic AI.",
+    },
+  ],
+};
+
+export const RELEASES: Release[] = [DEC_24_2, DEC_24];
+export const LATEST_RELEASE = RELEASES[0];

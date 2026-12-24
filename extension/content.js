@@ -522,19 +522,46 @@
     return prettify(labels[labels.length - (sld ? 3 : 2)]);
   }
 
-  /** "Re: Fwd: Senior AI Engineer at Solumn" -> { title, company }. */
+  /** Role and company from a job email's subject, e.g.
+   *  "Fwd: Senior AI Engineer at Solumn", "From Wipro - Next Step on your Python Agentic AI application",
+   *  "Update on your application to Google for Software Engineer". Empty strings when unsure:
+   *  a blank field is better than a sentence in the Title box. */
   function parseJobSubject(subject) {
-    let s = String(subject || "").replace(/^\s*((re|fwd?|fw|aw|tr)\s*:\s*)+/i, "").replace(/\s+/g, " ").trim();
-    if (!s) return { title: "", company: "" };
+    let rest = String(subject || "").replace(/^\s*((re|fwd?|fw|aw|tr)\s*:\s*)+/i, "").replace(/\s+/g, " ").trim();
     let company = "";
-    let title = s;
-    const at = s.match(/^(.*?)\s+(?:at|@|with)\s+([^|–—:-]+?)\s*(?:[|–—:-].*)?$/i);
-    if (at && at[1] && at[2] && at[2].split(" ").length <= 5) { title = at[1]; company = at[2]; }
-    // "Job opportunity: X", "Application for the X role", "Interview for X position"
-    const lead = title.match(/^(?:.*?\b(?:opportunity|opening|application|applying|interview|invitation|position|role|job|vacancy|hiring)\b\s*(?:for|:|-|–|—)\s*)(?:the\s+|an?\s+)?(.+)$/i);
-    if (lead && lead[1]) title = lead[1];
-    title = title.replace(/\s+(?:role|position|opening|vacancy)\s*$/i, "").replace(/^["'“]|["'”]$/g, "").trim();
-    return { title, company: company.trim() };
+    let title = "";
+    if (!rest) return { title, company };
+    const take = (m, ti, ci) => {
+      if (!m) return false;
+      if (ti && m[ti] && !title) title = m[ti];
+      if (ci && m[ci] && !company) company = m[ci];
+      return true;
+    };
+    // Company first: "From Wipro - ...", "At Acme: ...", "[Acme] ..."
+    const prefix = rest.match(/^(?:from|at)\s+([A-Z0-9][\w&.'’ ]{0,40}?)\s*[-–—:|]\s*(.+)$/i) || rest.match(/^\[([^\]]{2,40})\]\s*(.+)$/);
+    if (prefix) { company = prefix[1].trim(); rest = prefix[2].trim(); }
+
+    const ROLE_TAIL = String.raw`(?:\s+(?:role|position|job|opening|vacancy|opportunity))?`;
+    take(rest.match(new RegExp(String.raw`\bapplication\s+to\s+(.+?)\s+for\s+(?:the\s+|an?\s+)?(.+?)${ROLE_TAIL}$`, "i")), 2, 1)
+      || take(rest.match(new RegExp(String.raw`\byour\s+application\s+for\s+(?:the\s+|an?\s+)?(.+?)${ROLE_TAIL}$`, "i")), 1)
+      || take(rest.match(/\byour\s+(.+?)\s+(?:application|candidacy|interview)\b/i), 1)
+      || take(rest.match(new RegExp(String.raw`\b(?:opportunity|opening|application|interview|invitation|position|role|vacancy|hiring|job)\s*(?:for|:|-|–|—)\s*(?:the\s+|an?\s+)?(.+?)${ROLE_TAIL}$`, "i")), 1)
+      || take(rest.match(/\b(?:applying|applied|application)\s+to\s+([A-Z0-9][\w&.'’ ]{1,40})$/i), 0, 1);
+    if (!title && ROLE_WORDS.test(rest)) title = rest;
+
+    // "Senior AI Engineer at Solumn", "ML Engineer with Zoho", "Backend Engineer - Acme"
+    const split = title.match(/^(.*?)\s+(?:at|@|with)\s+(.+)$/i) || title.match(/^(.*?)\s+[-–—|]\s+(.+)$/);
+    if (split && ROLE_WORDS.test(split[1]) && split[2].split(" ").length <= 5) {
+      title = split[1];
+      if (!company) company = split[2];
+    }
+    title = title
+      .replace(new RegExp(ROLE_TAIL + "\\s*$", "i"), "")
+      .replace(/^["'“‘]+|["'”’.!]+$/g, "")
+      .trim();
+    // Not a role after all ("Next step on your application", "Thank you for applying").
+    if (title.split(/\s+/).length > 10 || /^(next steps?|update|thank|thanks|your|regarding|re)\b/i.test(title)) title = "";
+    return { title, company: company.replace(/[.!]+$/, "").trim() };
   }
 
   function unwrapGoogleRedirect(href) {
@@ -560,6 +587,20 @@
     return m ? m[1].trim() : "";
   }
 
+  /** "for the role of Senior Data Engineer", "applied for the Python Developer position", "we're hiring an ML Engineer". */
+  function roleFromBody(body) {
+    const patterns = [
+      /\b(?:role|position|post)\s+of\s+(?:an?\s+|the\s+)?([A-Z][^.,;:\n()]{2,60}?)(?=\s+(?:at|with|in|for)\s|[.,;:\n(]|$)/,
+      /\b(?:applied|applying|application|candidacy)\s+(?:for|to)\s+(?:the\s+|an?\s+|our\s+)?([A-Z][^.,;:\n()]{2,60}?)\s+(?:role|position|opening|job)\b/i,
+      /\bhiring\s+(?:for\s+)?(?:an?\s+|the\s+)?([A-Z][^.,;:\n()]{2,60}?)(?=\s+(?:at|with|in|to|for)\s|[.,;:\n(]|$)/,
+    ];
+    for (const re of patterns) {
+      const m = String(body || "").slice(0, 4000).match(re);
+      if (m && ROLE_WORDS.test(m[1]) && m[1].split(/\s+/).length <= 8) return m[1].trim();
+    }
+    return "";
+  }
+
   function scrapeGmail() {
     const subject = text(document.querySelector("h2.hP"));
     // The newest expanded message in the open thread.
@@ -575,7 +616,7 @@
     if (!company && senderDomain && !NON_EMPLOYER_DOMAINS.test(senderDomain)) company = brandFromDomain(senderDomain);
     return {
       company,
-      title: labelledLine(bodyText, "job title|position|role|designation") || fromSubject.title,
+      title: labelledLine(bodyText, "job title|position|role|designation") || fromSubject.title || roleFromBody(bodyText),
       url: jobLinkIn(body) || location.href,
       description: bodyText.slice(0, 20000),
       location: labelledLine(bodyText, "location|job location|work location|based in"),
@@ -1130,6 +1171,7 @@
     "Works in Gmail and Google Drive: open a job email and press the JobForge button.",
     "Select text on the page to fill a field (title, company, location or description).",
     "A smaller button: drag it anywhere, or hover and press × to hide it until you refresh.",
+    "Fixed: the button's icon now shows, and job emails give cleaner titles and companies.",
   ];
   function showWhatsNew() {
     try {

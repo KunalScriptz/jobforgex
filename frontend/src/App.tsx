@@ -9,7 +9,6 @@ import VerifyEmailPage from "@/pages/verify-email";
 import OnboardingPage from "@/pages/onboarding";
 import JobsPage from "@/pages/jobs";
 import ResumesPage from "@/pages/resumes";
-import GeneratePage from "@/pages/generate";
 import CheckerPage from "@/pages/checker";
 import BuilderPage from "@/pages/builder";
 import SettingsPage from "@/pages/settings";
@@ -58,7 +57,8 @@ export default function App() {
         <Route path="/jobs" element={<ProtectedRoute><JobsPage /></ProtectedRoute>} />
         <Route path="/discovery" element={<ProtectedRoute><DiscoveryPage /></ProtectedRoute>} />
         <Route path="/resumes" element={<ProtectedRoute><ResumesPage /></ProtectedRoute>} />
-        <Route path="/generate" element={<ProtectedRoute><GeneratePage /></ProtectedRoute>} />
+        {/* Documents are generated from a job's Documents tab now. */}
+        <Route path="/generate" element={<Navigate to="/jobs" replace />} />
         <Route path="/checker" element={<ProtectedRoute><CheckerPage /></ProtectedRoute>} />
         <Route path="/builder/:jobId" element={<ProtectedRoute><BuilderPage /></ProtectedRoute>} />
         {/* Pricing is switched off for now; keep old links working. */}

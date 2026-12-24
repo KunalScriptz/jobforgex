@@ -12,12 +12,7 @@ const STEPS: TourStep[] = [
   {
     target: "nav-jobs",
     title: "Jobs board",
-    body: "Your pipeline lives here. Add jobs and drag cards across Wishlist → Applied → Interview → Offer. Export everything to Excel anytime.",
-  },
-  {
-    target: "nav-generate",
-    title: "Generate documents",
-    body: "Pick a saved job, score your fit, and generate a tailored resume and cover letter rewritten around the job description.",
+    body: "Your pipeline lives here. Add jobs and drag cards across Wishlist → Applied → Interview → Offer. Open a job and use its Documents tab to generate a tailored resume and cover letter.",
   },
   {
     target: "nav-resumes",

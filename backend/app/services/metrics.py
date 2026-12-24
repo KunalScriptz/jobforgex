@@ -183,18 +183,20 @@ async def attention(
 
 
 # --------------------------------------------------------------------------- tracker KPIs
-async def _week_counts(db: AsyncSession, workspace_id: uuid.UUID, start: datetime, end: datetime) -> dict:
+async def _period_counts(db: AsyncSession, workspace_id: uuid.UUID, start: datetime, end: datetime) -> dict:
     """What happened in [start, end): jobs saved, applied, and moved to interview / offer / rejected.
 
     Saved and applied come from the lifecycle columns; stage moves come from `job_events`, so a job
     rejected this week counts even if it was applied months ago, and a card dragged back and forth
     counts once.
     """
-    saved, applied = (
+    saved, applied, replied = (
         await db.execute(
             select(
                 func.count().filter(and_(Job.created_at >= start, Job.created_at < end)),
                 func.count().filter(and_(Job.applied_at >= start, Job.applied_at < end)),
+                # Of the jobs applied to in the window, how many have heard back (at any time).
+                func.count().filter(and_(Job.applied_at >= start, Job.applied_at < end, Job.last_reply_at.isnot(None))),
             ).where(Job.workspace_id == workspace_id)
         )
     ).one()
@@ -222,6 +224,7 @@ async def _week_counts(db: AsyncSession, workspace_id: uuid.UUID, start: datetim
         "interviews": moved.get(JobStatus.INTERVIEW.value, 0),
         "offers": moved.get(JobStatus.OFFER.value, 0),
         "rejected": moved.get(JobStatus.REJECTED.value, 0),
+        "replied": int(replied),
     }
 
 
@@ -231,8 +234,80 @@ async def week_summary(db: AsyncSession, workspace_id: uuid.UUID, now: datetime,
     prev_start = start - timedelta(days=7)
     return {
         "week_start": start.isoformat(),
-        "this_week": await _week_counts(db, workspace_id, start, now + timedelta(seconds=1)),
-        "last_week": await _week_counts(db, workspace_id, prev_start, start),
+        "this_week": await _period_counts(db, workspace_id, start, now + timedelta(seconds=1)),
+        "last_week": await _period_counts(db, workspace_id, prev_start, start),
+    }
+
+
+PERIODS = {
+    "this_week": ("This week", "last week"),
+    "last_week": ("Last week", "the week before"),
+    "this_month": ("This month", "last month"),
+    "last_month": ("Last month", "the month before"),
+    "last_30_days": ("Last 30 days", "the 30 days before"),
+    "last_90_days": ("Last 90 days", "the 90 days before"),
+    "this_year": ("This year", "last year"),
+    "all_time": ("All time", None),
+}
+
+
+def period_range(period: str, now: datetime, tz_name: str | None) -> tuple[datetime, datetime, datetime | None, datetime | None]:
+    """(start, end, prev_start, prev_end) in UTC for a named period, using the workspace's calendar.
+
+    "This ..." periods run from the start of the current week/month/year to now and compare with
+    the whole previous one; "last N days" compare with the N days before. All time has no previous."""
+    tz = _tz(tz_name)
+    local = now.astimezone(tz)
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    end = now + timedelta(seconds=1)
+
+    def utc(d: datetime) -> datetime:
+        return d.astimezone(timezone.utc)
+
+    def month_start(d: datetime, back: int = 0) -> datetime:
+        y, m = d.year, d.month - back
+        while m <= 0:
+            y, m = y - 1, m + 12
+        return d.replace(year=y, month=m, day=1)
+
+    if period == "this_week":
+        start = midnight - timedelta(days=local.weekday())
+        return utc(start), end, utc(start - timedelta(days=7)), utc(start)
+    if period == "last_week":
+        this = midnight - timedelta(days=local.weekday())
+        return utc(this - timedelta(days=7)), utc(this), utc(this - timedelta(days=14)), utc(this - timedelta(days=7))
+    if period == "this_month":
+        start = month_start(midnight)
+        return utc(start), end, utc(month_start(midnight, 1)), utc(start)
+    if period == "last_month":
+        this = month_start(midnight)
+        return utc(month_start(midnight, 1)), utc(this), utc(month_start(midnight, 2)), utc(month_start(midnight, 1))
+    if period in ("last_30_days", "last_90_days"):
+        n = 30 if period == "last_30_days" else 90
+        return now - timedelta(days=n), end, now - timedelta(days=2 * n), now - timedelta(days=n)
+    if period == "this_year":
+        start = midnight.replace(month=1, day=1)
+        return utc(start), end, utc(start.replace(year=start.year - 1)), utc(start)
+    if period == "all_time":
+        return datetime(1970, 1, 1, tzinfo=timezone.utc), end, None, None
+    raise ValueError(f"unknown period {period!r}")
+
+
+async def period_summary(
+    db: AsyncSession, workspace_id: uuid.UUID, period: str, now: datetime, tz_name: str | None
+) -> dict:
+    start, end, prev_start, prev_end = period_range(period, now, tz_name)
+    label, previous_label = PERIODS[period]
+    current = await _period_counts(db, workspace_id, start, end)
+    previous = await _period_counts(db, workspace_id, prev_start, prev_end) if prev_start else None
+    return {
+        "period": period,
+        "label": label,
+        "previous_label": previous_label,
+        "start": start.isoformat(),
+        "current": current,
+        "previous": previous,
+        "reply_rate": round(current["replied"] / current["applied"], 3) if current["applied"] else None,
     }
 
 
