@@ -284,7 +284,7 @@ async def test_a_new_google_signup_alerts_the_admin_unless_switched_off(client, 
 @pytest.mark.asyncio
 async def test_a_user_over_their_cap_is_refused_before_any_ai_call(client, world, open_signups):
     h = world.admin.headers
-    # member already has $1.50 of spend. The `client` fixture makes call_deepseek raise if reached.
+    # member already has $1.50 of spend. The `client` fixture makes call_ai raise if reached.
     assert (await client.put(f"/api/v1/admin/users/{world.member.id}/ai-cap", headers=h, json={"cap_usd": 1.0})).status_code == 200
     res = await client.post(
         "/api/v1/ai/generate", headers=world.member.headers,

@@ -68,10 +68,10 @@ async def client(migrated_db, monkeypatch):
         return b"%PDF-1.4 fake"
 
     async def no_llm(*args, **kwargs):
-        raise AssertionError("call_deepseek must not be reached for a rejected request")
+        raise AssertionError("call_ai must not be reached for a rejected request")
 
     monkeypatch.setattr(storage_service, "get_pdf_bytes", fake_pdf_bytes)
-    monkeypatch.setattr(ai_service, "call_deepseek", no_llm)
+    monkeypatch.setattr(ai_service, "call_ai", no_llm)
 
     # A pool-less engine per test: the app's global pool can't be shared across pytest's loops.
     engine = create_async_engine(os.environ["DATABASE_URL"], poolclass=NullPool)

@@ -1,17 +1,19 @@
-import json
 import os
 import re
 import yaml
 import httpx
 import hashlib
 import hmac
-import asyncio
+import logging
 from datetime import datetime
 from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.services import ai_schemas, llm
 from app.services.storage import upload_pdf
+
+logger = logging.getLogger(__name__)
 
 
 FORMATTING_RULES = (
@@ -127,121 +129,73 @@ def _replace_section(latex: str, name: str, new_body: str) -> str:
     return re.sub(pattern, lambda m: m.group(1) + new_body, latex, count=1, flags=re.DOTALL)
 
 
-async def call_deepseek(
+async def call_ai(
     prompt_name: str,
     vars: dict[str, str | float | int],
     purpose: str = "custom",
     override_temperature: float | None = None,
     profile_block: str | None = None,
 ) -> dict:
-    api_key = settings.DEEPSEEK_API_KEY.strip()
-    if not api_key:
-        raise RuntimeError("DeepSeek API key not configured")
+    """Run a prompt on the first AI provider that answers (Cerebras, then DeepSeek: services/llm.py).
+
+    Prompts listed in `ai_schemas.OUTPUTS` return structured data through a forced tool call and
+    come back as validated JSON text in `content`; the rest return text (LaTeX, emails, answers).
+    The result also says which provider and model answered, for the cost log.
+    """
+    providers = llm.configured_providers()
+    if not providers:
+        raise RuntimeError("AI not configured: set CEREBRAS_API_KEY (or DEEPSEEK_API_KEY)")
 
     prompt = load_prompt(prompt_name)
-    base_url = settings.DEEPSEEK_BASE_URL.rstrip("/")
-    model = settings.DEEPSEEK_MODEL
-
     system = prompt["system"]
-    # Append the (per-user stable) profile block to the system prompt so DeepSeek's
-    # automatic context caching reuses this prefix across requests. Keep it out of the
-    # variable user_template — anything variable before the profile would break the cache.
+    # The (per-user stable) profile block goes at the end of the system prompt so the providers'
+    # prompt caching reuses this prefix across requests. Keep it out of the variable user_template:
+    # anything variable before the profile would break the cache.
     if profile_block:
         system += profile_block
-    if prompt_name not in LATEX_OUTPUT_PROMPTS:
+    is_latex_output = prompt_name in LATEX_OUTPUT_PROMPTS
+    if not is_latex_output:
         system += FORMATTING_RULES
 
     render_vars = dict(vars)
     render_vars.setdefault("today_date", f"{datetime.now():%B %-d, %Y}")
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": render_prompt(prompt["user_template"], render_vars)},
+    ]
+    temperature = override_temperature if override_temperature is not None else prompt.get("temperature", 0.3)
+    max_output = 16384 if is_latex_output else 8192
+    spec = ai_schemas.OUTPUTS.get(prompt_name)
 
-    is_latex_output = prompt_name in LATEX_OUTPUT_PROMPTS
-    body = {
-        "model": model,
-        "temperature": override_temperature if override_temperature is not None else prompt.get("temperature", 0.3),
-        "max_tokens": 16384 if is_latex_output else 8192,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": render_prompt(prompt["user_template"], render_vars)},
-        ],
-    }
+    def is_complete(content: str, finish_reason: str | None) -> bool:
+        if finish_reason == "length":
+            return False
+        return not is_latex_output or _is_latex_balanced(content)
 
-    if prompt.get("response_format") == "json_object":
-        body["response_format"] = {"type": "json_object"}
-
-    async def _single_call() -> dict:
-        max_retries = 3
-        last_error = None
-        data = None
-        for attempt in range(max_retries):
-            try:
-                async with httpx.AsyncClient(timeout=120) as client:
-                    res = await client.post(
-                        f"{base_url}/chat/completions",
-                        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-                        json=body,
-                    )
-                    if res.status_code == 200:
-                        data = res.json()
-                        break
-
-                    text = res.text[:500]
-                    if res.status_code in (429, 503) and attempt < max_retries - 1:
-                        wait = (2 ** attempt) * 1.5
-                        await asyncio.sleep(wait)
-                        last_error = RuntimeError(f"AI provider busy (attempt {attempt + 1}/{max_retries}), retrying in {wait}s...")
-                        continue
-                    raise RuntimeError(f"AI provider error {res.status_code}: {text}")
-            except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError) as e:
-                if attempt < max_retries - 1:
-                    wait = (2 ** attempt) * 1.5
-                    await asyncio.sleep(wait)
-                    last_error = RuntimeError(f"AI provider connection error (attempt {attempt + 1}/{max_retries}): {e}")
-                    continue
-                raise
-
-        if data is None:
-            raise last_error or RuntimeError("AI provider request failed")
-
-        choice = data.get("choices", [{}])[0]
-        content = choice.get("message", {}).get("content", "")
-        finish_reason = choice.get("finish_reason")
-        usage = data.get("usage", {})
-        in_tok = usage.get("prompt_tokens", 0)
-        cache_hit = usage.get("prompt_cache_hit_tokens", 0)
-        cache_miss = usage.get("prompt_cache_miss_tokens", max(in_tok - cache_hit, 0))
-        out_tok = usage.get("completion_tokens", 0)
-
-        in_cost = (cache_miss / 1_000_000) * settings.DEEPSEEK_INPUT_PRICE_PER_1M
-        in_cost += (cache_hit / 1_000_000) * settings.DEEPSEEK_CACHE_HIT_PRICE_PER_1M
-        out_cost = (out_tok / 1_000_000) * settings.DEEPSEEK_OUTPUT_PRICE_PER_1M
-
-        return {
-            "content": content,
-            "finish_reason": finish_reason,
-            "input_tokens": in_tok,
-            "cache_hit_tokens": cache_hit,
-            "output_tokens": out_tok,
-            "total_cost": in_cost + out_cost,
-            "model_name": settings.DEEPSEEK_MODEL,
-            "total_tokens": in_tok + out_tok,
-            "input_cost": in_cost,
-            "output_cost": out_cost,
-        }
-
-    def _was_truncated(result: dict) -> bool:
-        if result["finish_reason"] == "length":
-            return True
-        return is_latex_output and not _is_latex_balanced(result["content"])
-
-    result = await _single_call()
-    if _was_truncated(result):
-        result = await _single_call()
-        if _was_truncated(result):
-            raise RuntimeError("AI generation was cut off twice — try again or shorten the base resume.")
-
-    result["content"] = _strip_artifact_placeholders(result["content"])
-    result.pop("finish_reason", None)
-    return result
+    errors: list[str] = []
+    for i, provider in enumerate(providers):
+        last = i == len(providers) - 1
+        try:
+            if spec:
+                result = await llm.complete_structured(
+                    provider, messages, spec,
+                    temperature=temperature, max_output=max_output, accept_unvalidated=last,
+                )
+            else:
+                result = await llm.complete_text(
+                    provider, messages,
+                    temperature=temperature, max_output=max_output, is_complete=is_complete,
+                )
+                result["content"] = _strip_artifact_placeholders(result["content"])
+            if errors:
+                logger.warning("AI %s answered by %s after: %s", prompt_name, provider.name, "; ".join(errors))
+            return result
+        except Exception as e:  # noqa: BLE001 - any failure moves on to the backup provider
+            errors.append(f"{provider.name}: {str(e)[:300]}")
+            logger.warning("AI provider %s failed for %s: %s", provider.name, prompt_name, str(e)[:300])
+    if len(errors) == 1:
+        raise RuntimeError(errors[0])
+    raise RuntimeError("All AI providers failed. " + " | ".join(errors))
 
 
 async def compile_latex(source: str) -> tuple[bool, bytes | str]:
@@ -380,6 +334,10 @@ def classify_ai_error(exc: BaseException) -> str:
         return "not_configured"
     if "cut off" in text:
         return "truncated"
+    if "error 402" in text or "insufficient" in text or "balance" in text:
+        return "out_of_credit"
+    if "did not match the schema" in text:
+        return "invalid_output"
     if "error 429" in text or "busy" in text:
         return "rate_limited"
     if "error 401" in text or "error 403" in text:

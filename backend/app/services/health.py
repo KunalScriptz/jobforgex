@@ -98,8 +98,10 @@ def _check_celery() -> str | None:
 
 def _check_ai_key() -> str | None:
     # Configuration only: a real call would cost money on every refresh of the System tab.
-    if not settings.DEEPSEEK_API_KEY.strip():
-        return "DEEPSEEK_API_KEY is not set"
+    from app.services import llm
+
+    if not llm.configured_providers():
+        return "No AI provider key set (CEREBRAS_API_KEY or DEEPSEEK_API_KEY)"
     return None
 
 

@@ -1,6 +1,6 @@
 """AI fit scoring for discovered postings.
 
-Postings are scored in small batches (one DeepSeek call per batch) to keep cost down, the run is
+Postings are scored in small batches (one AI call per batch) to keep cost down, the run is
 capped (`DISCOVERY_AI_MAX_PER_RUN`), and the workspace's monthly AI cap is checked before every
 batch: when it is hit, scoring stops and the remaining postings keep their keyword score.
 
@@ -23,6 +23,7 @@ from app.config import settings
 from app.models.admin import AIFailureLog
 from app.models.discovery import DISCOVERED_NEW, DiscoveredJob
 from app.services import ai as ai_service
+from app.services import llm
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ async def score_workspace(
     Returns {"scored": n, "stopped": None | "budget" | "error" | "no_resume" | "no_key"}."""
     if not resume_text.strip():
         return {"scored": 0, "stopped": "no_resume"}
-    if not settings.DEEPSEEK_API_KEY.strip():
+    if not llm.any_provider_configured():
         return {"scored": 0, "stopped": "no_key"}
 
     limit = settings.DISCOVERY_AI_MAX_PER_RUN if max_jobs is None else max_jobs
@@ -122,7 +123,7 @@ async def score_workspace(
             stopped = "budget"
             break
         try:
-            result = await ai_service.call_deepseek(
+            result = await ai_service.call_ai(
                 prompt_name="discovery_fit",
                 vars={
                     "search_terms": search_terms[:500],

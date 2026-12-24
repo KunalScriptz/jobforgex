@@ -46,6 +46,12 @@ export const LATEST_RELEASE: { id: string; date: string; month: string; items: R
         "Company search looks in a second directory, and you can paste a company's website or careers link (e.g. solumn.ai) to add a company no directory knows. Unknown logos now show the company's initials instead of a gray globe.",
     },
     {
+      type: "improvement",
+      title: "Faster, more dependable AI",
+      description:
+        "AI features now run on a faster model with an automatic backup: if one AI provider is busy or down, tailoring, scoring and job insights switch to the other instead of failing. Scores and insights also come back in a fixed structure, so they no longer fail on a badly formatted answer.",
+    },
+    {
       type: "fix",
       title: "Correct location on LinkedIn",
       description:

@@ -42,7 +42,21 @@ class Settings(BaseSettings):
     MINIO_BUCKET: str = "job-artifacts"
     MINIO_SECURE: bool = False
 
-    # DeepSeek AI
+    # AI providers, tried in this order; a provider without an API key is skipped. The first
+    # provider that answers wins, the next one is the backup (see services/llm.py).
+    AI_PROVIDER_ORDER: str = "cerebras,deepseek"
+
+    # Cerebras (primary). OpenAI-compatible; gpt-oss-120b supports strict tool calls.
+    CEREBRAS_API_KEY: str = ""
+    CEREBRAS_BASE_URL: str = "https://api.cerebras.ai/v1"
+    CEREBRAS_MODEL: str = "gpt-oss-120b"
+    CEREBRAS_REASONING_EFFORT: str = "medium"  # low | medium | high (gpt-oss has no "none")
+    # Reasoning tokens count toward this cap. Free tier allows 32k output, paid 40k.
+    CEREBRAS_MAX_COMPLETION_TOKENS: int = 32768
+    CEREBRAS_INPUT_PRICE_PER_1M: float = 0.35
+    CEREBRAS_OUTPUT_PRICE_PER_1M: float = 0.75
+
+    # DeepSeek AI (backup)
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com/v1"
     DEEPSEEK_MODEL: str = "deepseek-v4-flash"

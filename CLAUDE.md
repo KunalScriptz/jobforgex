@@ -10,7 +10,7 @@ Self-hosted job search command center. Docker Compose monolith with React fronte
 | Backend | FastAPI + SQLAlchemy 2.0 (async) + Pydantic v2 + python-jose |
 | DB | PostgreSQL 17 (port 5433), Redis 8 (6380), MinIO (9002/9003) |
 | Jobs | Celery + Celery Beat (Redis broker), LaTeX via latex-server (5959) |
-| AI | DeepSeek API (httpx, retries 3× on 503/429) |
+| AI | Cerebras `gpt-oss-120b` (main) + DeepSeek (backup), OpenAI-compatible via httpx (`services/llm.py`) |
 | Auth | Google OAuth 2.0 + email/password (one account per email, either method) |
 | Email | Gmail SMTP (port 465), sent via background daemon thread (not Celery-dependent) |
 
@@ -44,7 +44,7 @@ Self-hosted job search command center. Docker Compose monolith with React fronte
 - `middleware/cors.py` — `WildcardCORSMiddleware`: `*` becomes regex `.*` for CORS
 - `middleware/setup.py` — `X-Frame-Options: DENY` (skipped for `/api/v1/files/stream/` paths)
 - `services/auth.py` — bcrypt, Google OAuth, JWT (15min access + 7-day UUID refresh)
-- `services/ai.py` — `call_deepseek()` retries 3× (1.5s→3s→6s), prompts from `config/prompts/*.yaml`
+- `services/ai.py` — `call_ai()` runs a prompt (`config/prompts/*.yaml`) on the first provider in `AI_PROVIDER_ORDER` that has a key and answers (`services/llm.py`: retries 429/5xx 3×, then moves to the next provider). Structured prompts are listed in `services/ai_schemas.py:OUTPUTS` (one Pydantic model each): they are sent as a forced tool call (`strict` on Cerebras), validated, and returned as JSON text in `content`; prompts describe the task, never a JSON skeleton. A new structured prompt needs an `OUTPUTS` entry (`tests/test_llm.py` checks the strict-schema subset: every field required, `additionalProperties: false`, no `minItems`/`pattern`/`maxLength`)
 - `services/email.py` — HTML templates in-file: `welcome`, `account_deleted`, `password_reset`, `digest`
 - `tasks/digest.py` — Celery Beat at 7 AM / 6 PM IST (1:30 / 12:30 UTC); **off unless `DIGEST_ENABLED=true`** (task registration was broken until `celery_app.py` got an explicit `include=[...]`, so it never ran before). Per-user opt-out is `users.digest_enabled` (Settings switch + signed unsubscribe link, `/unsubscribe` page); at most one send per workspace per half-day slot (Redis claim); Settings has a "Send me a test digest" button
 - `dependencies/workspace.py` — `current_workspace_id` dependency; every non-public route must be authenticated and workspace-scoped (`tests/test_foundations.py` fails on an open route)

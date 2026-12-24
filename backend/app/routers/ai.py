@@ -124,9 +124,9 @@ async def _guard_ai_use(db: AsyncSession, ws, user: dict, job_id: str | None) ->
 
 
 async def _call_ai(ws, user: dict, **kwargs) -> dict:
-    """call_deepseek, plus a row in the admin failure log when it fails (then re-raises)."""
+    """call_ai, plus a row in the admin failure log when it fails (then re-raises)."""
     try:
-        return await ai_service.call_deepseek(**kwargs)
+        return await ai_service.call_ai(**kwargs)
     except Exception as e:
         await ai_service.record_ai_failure(ws.id, user["user_id"], kwargs.get("purpose", "custom"), e)
         raise

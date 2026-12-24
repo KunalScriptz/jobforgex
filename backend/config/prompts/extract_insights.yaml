@@ -1,23 +1,10 @@
 system: |
-  You are an expert technical recruiter and JD analyst. You return ONLY valid JSON.
+  You are an expert technical recruiter and JD analyst. Report the insights by calling the provided tool.
 user_template: |
   Analyze the following job description and extract structured insights. Focus on terms
-  a candidate should tailor their resume around. Return ONLY JSON in EXACTLY this shape:
-
-  {
-    "keywords": [<15-30 short strings — high-value ATS keywords, skills, tools, frameworks>],
-    "hard_skills": [<8-15 concrete technical skills>],
-    "soft_skills": [<3-8 interpersonal/leadership traits mentioned>],
-    "responsibilities": [<5-10 short bullet strings summarizing day-to-day duties>],
-    "qualifications": [<5-10 short bullet strings — education, experience, certifications>],
-    "seniority": <"intern" | "junior" | "mid" | "senior" | "staff" | "principal" | "unknown">,
-    "remote": <"remote" | "hybrid" | "onsite" | "unknown">,
-    "visa_sponsorship": <"yes" | "no" | "unknown">,
-    "visa_notes": <"short string quoting or paraphrasing the JD's exact wording about sponsorship, work authorization, clearance, or citizenship requirements — empty string if nothing relevant">,
-    "language_required": <"yes" | "no" | "unknown">,
-    "language_notes": <"short string listing the language(s) and any mandatory level (e.g. 'German C1', 'French required') — empty string if nothing relevant">,
-    "summary": <"1-2 sentence plain-English overview of the role">
-  }
+  a candidate should tailor their resume around: keywords, hard and soft skills, day-to-day
+  responsibilities, qualifications, seniority, remote policy, visa sponsorship, language
+  requirements, and a 1-2 sentence summary of the role.
 
   VISA SPONSORSHIP RULES:
   - "yes" ONLY if the JD explicitly says sponsorship is offered (e.g. "we sponsor visas", "H-1B sponsorship available", "visa sponsorship provided").
@@ -38,4 +25,3 @@ user_template: |
   === JOB DESCRIPTION ===
   {{jd}}
 temperature: 0.1
-response_format: json_object

@@ -336,6 +336,7 @@ def test_score_workspace_budget_stop_and_injection(session, ws, migrated_db, mon
     session.commit()
 
     monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "CEREBRAS_API_KEY", "")
     seen_prompts, budget_calls = [], []
 
     async def fake_call(prompt_name, vars, purpose="custom", **kw):
@@ -350,7 +351,7 @@ def test_score_workspace_budget_stop_and_injection(session, ws, migrated_db, mon
         if len(budget_calls) > 1:
             raise ai_service.AIBudgetExceeded("cap")
 
-    monkeypatch.setattr(ai_service, "call_deepseek", fake_call)
+    monkeypatch.setattr(ai_service, "call_ai", fake_call)
     monkeypatch.setattr(ai_service, "check_ai_budget", fake_budget)
 
     async def go():
@@ -374,6 +375,7 @@ def test_score_workspace_budget_stop_and_injection(session, ws, migrated_db, mon
 
 def test_score_workspace_without_resume_or_key_does_nothing(session, ws, monkeypatch):
     monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "")
+    monkeypatch.setattr(settings, "CEREBRAS_API_KEY", "")
     out = asyncio.run(discovery_scoring.score_workspace(None, ws.id, ws.user_id, resume_text="python", search_terms="x"))
     assert out == {"scored": 0, "stopped": "no_key"}
     out = asyncio.run(discovery_scoring.score_workspace(None, ws.id, ws.user_id, resume_text="  ", search_terms="x"))
@@ -533,6 +535,7 @@ def test_run_workspace_end_to_end(session, ws, migrated_db, monkeypatch):
     session.commit()
 
     monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "k")
+    monkeypatch.setattr(settings, "CEREBRAS_API_KEY", "")
     monkeypatch.setattr(settings, "DATABASE_URL", migrated_db.replace("postgresql+psycopg2", "postgresql+asyncpg", 1))
 
     async def fake_call(prompt_name, vars, purpose="custom", **kw):
@@ -544,7 +547,7 @@ def test_run_workspace_end_to_end(session, ws, migrated_db, monkeypatch):
     async def ok_budget(*a, **k):
         return None
 
-    monkeypatch.setattr(ai_service, "call_deepseek", fake_call)
+    monkeypatch.setattr(ai_service, "call_ai", fake_call)
     monkeypatch.setattr(ai_service, "check_ai_budget", ok_budget)
     monkeypatch.setattr(discovery_service.time, "sleep", lambda s: None)
 
