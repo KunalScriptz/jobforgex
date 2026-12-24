@@ -1,5 +1,5 @@
-import { useQueryClient, useMutation } from "@tanstack/react-query";
-import { useState, useMemo } from "react";
+import { useQueryClient, useMutation, useQuery } from "@tanstack/react-query";
+import { createContext, useContext, useState, useMemo } from "react";
 import { toast } from "sonner";
 import {
   DndContext,
@@ -13,7 +13,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, useSortable, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Briefcase, FileText, Trophy, ThumbsDown, Sparkles, Trash2, CheckSquare, X, Plus, Pencil, Download } from "lucide-react";
+import { Briefcase, FileText, Trophy, ThumbsDown, Sparkles, Trash2, CheckSquare, X, Plus, Pencil, Download, BellRing, Mail, AlarmClock, Check } from "lucide-react";
 
 import { jobsApi } from "@/api/jobs";
 import { useJobs } from "@/hooks/use-jobs";
@@ -33,7 +33,10 @@ import { formatDate } from "@/lib/format";
 import { PageTitle } from "@/components/page-title";
 import { OnboardingGuide } from "@/components/onboarding-guide";
 import { ProfileNudge } from "@/components/profile-nudge";
-import { WeekStats } from "@/components/week-stats";
+import { WeekStats, initialStatsPeriod, metricLabel } from "@/components/week-stats";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { daysFromToday, followUpLabel, followUpState, isFollowUpDue } from "@/lib/follow-up";
+import type { StatsPeriod, WeekCounts } from "@/api/jobs";
 
 type Status = "wishlist" | "applied" | "interview" | "offer" | "rejected";
 
@@ -58,6 +61,10 @@ function columnOf(status: string | undefined): Status {
   return COLUMNS.some((c) => c.id === status) ? (status as Status) : "wishlist";
 }
 
+type FollowUpAction = "draft" | "snooze3" | "snooze7" | "done";
+// Lets every card reach the page's follow-up handler without threading it through Column/SortableCard.
+const FollowUpContext = createContext<((job: any, action: FollowUpAction) => void) | null>(null);
+
 export default function JobsPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
@@ -69,6 +76,35 @@ export default function JobsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkStatus, setBulkStatus] = useState<Status | "">("");
   const [exporting, setExporting] = useState(false);
+  // Board filters from the stats strip: one tile (jobs it counted in the period) or follow-ups due.
+  const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>(initialStatsPeriod);
+  const [statMetric, setStatMetric] = useState<keyof WeekCounts | null>(null);
+  const [followUpsOnly, setFollowUpsOnly] = useState(false);
+  const [openTool, setOpenTool] = useState<string | null>(null);
+  const { data: statIds } = useQuery({
+    queryKey: ["jobs", "stats", "ids", statsPeriod, statMetric],
+    queryFn: () => jobsApi.getPeriodJobIds(statsPeriod, statMetric!),
+    enabled: !!statMetric,
+    staleTime: 30_000,
+  });
+  const statIdSet = useMemo(() => (statIds ? new Set(statIds) : null), [statIds]);
+
+  const followUp = useMutation({
+    mutationFn: ({ id, date }: { id: string; date: string | null }) => jobsApi.setFollowUp(id, date),
+    onSuccess: (_d, v) => {
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+      toast.success(v.date ? `Reminder moved to ${formatDate(v.date)}` : "Follow-up done: reminder cleared");
+    },
+    onError: (e: any) => toast.error(String(e?.message ?? e).slice(0, 200)),
+  });
+  function onFollowUpAction(job: any, action: FollowUpAction) {
+    if (action === "draft") {
+      setOpenTool(job.status === "interview" ? "follow_up_interview" : "follow_up_app");
+      setOpenId(job.id);
+    } else if (action === "snooze3") followUp.mutate({ id: job.id, date: daysFromToday(3) });
+    else if (action === "snooze7") followUp.mutate({ id: job.id, date: daysFromToday(7) });
+    else followUp.mutate({ id: job.id, date: null });
+  }
 
   async function handleExport() {
     setExporting(true);
@@ -125,13 +161,19 @@ export default function JobsPage() {
   const filtered = useMemo(() => {
     return allJobs.filter((j: any) => {
       if (board !== "all" && j.board_id !== board) return false;
+      if (statMetric && statIdSet && !statIdSet.has(j.id)) return false;
+      if (followUpsOnly && !isFollowUpDue(j)) return false;
       if (search) {
         const s = search.toLowerCase();
         if (!(j.company + j.title + (j.description ?? "") + (j.notes ?? "") + (j.location ?? "")).toLowerCase().includes(s)) return false;
       }
       return true;
     });
-  }, [allJobs, board, search]);
+  }, [allJobs, board, search, statMetric, statIdSet, followUpsOnly]);
+  const followUpsDue = useMemo(
+    () => allJobs.filter((j: any) => (board === "all" || j.board_id === board) && isFollowUpDue(j)).length,
+    [allJobs, board],
+  );
 
   const byStatus = useMemo(() => {
     const m: Record<Status, any[]> = { wishlist: [], applied: [], interview: [], offer: [], rejected: [] };
@@ -306,7 +348,42 @@ export default function JobsPage() {
         </span>
       </div>
 
-      <WeekStats />
+      <WeekStats
+        period={statsPeriod}
+        onPeriodChange={setStatsPeriod}
+        activeMetric={statMetric}
+        onMetricClick={(m) => { setStatMetric((cur) => (cur === m ? null : m)); setFollowUpsOnly(false); }}
+        extra={(followUpsDue > 0 || followUpsOnly) && (
+          <button
+            type="button"
+            onClick={() => { setFollowUpsOnly((v) => !v); setStatMetric(null); }}
+            aria-pressed={followUpsOnly}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+              followUpsOnly
+                ? "border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                : "border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+            }`}
+          >
+            <BellRing className="h-3.5 w-3.5" />
+            {followUpsDue} follow-up{followUpsDue === 1 ? "" : "s"} due
+          </button>
+        )}
+      />
+
+      {(statMetric || followUpsOnly) && (
+        <div className="mb-3 flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
+          <span>
+            Showing <span className="font-semibold">{filtered.length}</span>{" "}
+            {followUpsOnly
+              ? `job${filtered.length === 1 ? "" : "s"} to follow up on`
+              : `${metricLabel(statMetric!).toLowerCase()} · ${statsPeriod.replace(/_/g, " ")}`}
+            {statMetric && !statIdSet && " (loading…)"}
+          </span>
+          <Button size="sm" variant="ghost" className="ml-auto h-7" onClick={() => { setStatMetric(null); setFollowUpsOnly(false); }}>
+            <X className="mr-1 h-3.5 w-3.5" /> Show all jobs
+          </Button>
+        </div>
+      )}
 
       {selectMode && selected.size > 0 && (
         <div className="mb-3 flex items-center gap-3 rounded-lg border border-primary/40 bg-primary/5 px-3 py-2 text-sm">
@@ -353,6 +430,7 @@ export default function JobsPage() {
         </div>
       )}
 
+      <FollowUpContext.Provider value={onFollowUpAction}>
       <DndContext
         sensors={sensors}
         onDragStart={(e: DragStartEvent) => setActiveId(e.active.id as string)}
@@ -383,11 +461,13 @@ export default function JobsPage() {
           {activeJob ? <JobCard job={activeJob} dragging /> : null}
         </DragOverlay>
       </DndContext>
+      </FollowUpContext.Provider>
 
       <JobDetailDialog
         jobId={openId}
         open={!!openId}
-        onOpenChange={(v) => !v && setOpenId(null)}
+        initialToolId={openTool}
+        onOpenChange={(v) => { if (!v) { setOpenId(null); setOpenTool(null); } }}
       />
       <JobFormDialog
         boards={boards}
@@ -515,6 +595,59 @@ function SortableCard({
   );
 }
 
+function FollowUpBadge({ job }: { job: any }) {
+  const act = useContext(FollowUpContext);
+  const state = followUpState(job);
+  if (state.kind === "none" || !act) return null;
+  const due = state.kind === "due";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          data-stop
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className={`mb-1 mr-1 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium transition ${
+            due
+              ? "bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
+              : "bg-muted text-muted-foreground hover:bg-muted/80"
+          }`}
+          title="Follow-up options"
+        >
+          <BellRing className="h-3 w-3" />
+          {followUpLabel(state)}
+        </button>
+      </DropdownMenuTrigger>
+      {/* The menu is portalled, but React still bubbles its events to the card: stop them so a
+          press doesn't start a drag and a click doesn't open the job. */}
+      <DropdownMenuContent
+        align="start"
+        className="w-56"
+        onClick={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+          {due ? "Time to check in on this application" : "Follow-up coming up"}
+        </DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => act(job, "draft")}>
+          <Mail className="mr-2 h-4 w-4" /> Draft a follow-up email
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => act(job, "snooze3")}>
+          <AlarmClock className="mr-2 h-4 w-4" /> Remind me in 3 days
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => act(job, "snooze7")}>
+          <AlarmClock className="mr-2 h-4 w-4" /> Remind me in a week
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => act(job, "done")}>
+          <Check className="mr-2 h-4 w-4" /> Done, stop reminding me
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function JobCard({
   job,
   onDelete,
@@ -547,6 +680,7 @@ function JobCard({
         <CompanyLogo company={job.company} domain={job.company_domain} url={job.url} size={26} />
         <div className="min-w-0 flex-1">
       <div className="mb-1 text-sm font-semibold leading-tight">{job.title}</div>
+      {!dragging && <FollowUpBadge job={job} />}
       {SUB_STAGES[job.status] && (
         <span className="mb-1 inline-block rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
           {SUB_STAGES[job.status].label}

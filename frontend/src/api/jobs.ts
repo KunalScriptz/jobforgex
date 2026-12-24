@@ -19,6 +19,9 @@ export interface Job {
   resume_score: number | null;
   insights: any;
   base_fit_score: any;
+  applied_at?: string | null;
+  last_reply_at?: string | null;
+  follow_up_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -81,6 +84,15 @@ export const jobsApi = {
     apiClient.delete(`/api/v1/jobs/artifacts/${artifactId}`).then((r) => r.data),
 
   getStats: () => apiClient.get<JobStats>("/api/v1/jobs/stats").then((r) => r.data),
+
+  getPeriodJobIds: (period: StatsPeriod, metric: keyof WeekCounts) =>
+    apiClient
+      .get<{ ids: string[] }>("/api/v1/jobs/stats/period/jobs", { params: { period, metric } })
+      .then((r) => r.data.ids),
+
+  /** Set the date to chase this application, or clear the reminder with null. */
+  setFollowUp: (id: string, follow_up_at: string | null) =>
+    apiClient.put(`/api/v1/jobs/${id}/follow-up`, { follow_up_at }).then((r) => r.data),
 
   getPeriodStats: (period: StatsPeriod) =>
     apiClient.get<PeriodStats>("/api/v1/jobs/stats/period", { params: { period } }).then((r) => r.data),

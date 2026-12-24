@@ -120,6 +120,24 @@ async def job_period_stats(
     return await metrics_service.period_summary(db, ws_id, period, datetime.now(timezone.utc), ws.timezone if ws else None)
 
 
+@router.get("/stats/period/jobs")
+async def job_period_stat_jobs(
+    period: str,
+    metric: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ids of the jobs one stats tile counted, for filtering the board."""
+    if period not in metrics_service.PERIODS:
+        raise HTTPException(status_code=400, detail=f"period must be one of: {', '.join(metrics_service.PERIODS)}")
+    if metric not in metrics_service.PERIOD_METRICS:
+        raise HTTPException(status_code=400, detail=f"metric must be one of: {', '.join(metrics_service.PERIOD_METRICS)}")
+    ws_id = await get_workspace_id(user, db)
+    ws = await workspace_service.get_workspace_for_user(db, uuid.UUID(user["user_id"]))
+    ids = await metrics_service.period_job_ids(db, ws_id, period, metric, datetime.now(timezone.utc), ws.timezone if ws else None)
+    return {"ids": ids}
+
+
 @router.get("/events", response_model=list[JobEventOut])
 async def list_events(
     limit: int = 100,

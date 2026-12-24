@@ -105,5 +105,25 @@ const DEC_24_2: Release = {
   ],
 };
 
-export const RELEASES: Release[] = [DEC_24_2, DEC_24];
+const DEC_24_3: Release = {
+  id: "2026-12-24.3",
+  date: "Dec 24",
+  month: "December 2026",
+  items: [
+    {
+      type: "feature",
+      title: "Click a number to see those jobs",
+      description:
+        "Every stats tile on the Job Board is now a filter: click Rejections, Applied, Replies or any other number to show exactly the jobs it counted for the chosen period. Click it again, or Show all jobs, to go back.",
+    },
+    {
+      type: "feature",
+      title: "Follow-up reminders on your cards",
+      description:
+        "Applications that are due for a check-in get an amber Follow up badge, and the board shows how many are due. From the badge you can draft a follow-up email with AI, snooze the reminder for 3 days or a week, or mark it done.",
+    },
+  ],
+};
+
+export const RELEASES: Release[] = [DEC_24_3, DEC_24_2, DEC_24];
 export const LATEST_RELEASE = RELEASES[0];

@@ -72,8 +72,10 @@ const ACCENT: Record<string, { chip: string; ring: string; text: string; glow: s
 
 type Tab = "insights" | "ai" | "notes" | "documents" | "company";
 
-export function JobDetailDialog({ jobId, open, onOpenChange }: {
+export function JobDetailDialog({ jobId, open, onOpenChange, initialToolId }: {
   jobId: string | null; open: boolean; onOpenChange: (v: boolean) => void;
+  /** Open straight on one AI tool (e.g. "follow_up_app" from a follow-up nudge). */
+  initialToolId?: string | null;
 }) {
   const qc = useQueryClient();
   const { data, isLoading } = useQuery<JobDetail>({
@@ -84,6 +86,9 @@ export function JobDetailDialog({ jobId, open, onOpenChange }: {
 
   const [tab, setTab] = useState<Tab>("ai");
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
+  useEffect(() => {
+    if (open && initialToolId) { setTab("ai"); setActiveToolId(initialToolId); }
+  }, [open, initialToolId, jobId]);
 
   const job = data?.job;
   const artifacts = data?.artifacts ?? [];

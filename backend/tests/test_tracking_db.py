@@ -325,6 +325,20 @@ async def test_week_summary_counts_moves_once_and_splits_weeks(client, pair, mig
     p = (await client.get("/api/v1/jobs/stats/period?period=all_time", headers=a.headers)).json()
     assert p["current"]["saved"] == 2 and p["previous"] is None and p["previous_label"] is None
     assert (await client.get("/api/v1/jobs/stats/period?period=forever", headers=a.headers)).status_code == 400
+
+    async def ids(period, metric, who=a):
+        r = await client.get(f"/api/v1/jobs/stats/period/jobs?period={period}&metric={metric}", headers=who.headers)
+        assert r.status_code == 200, r.text
+        return set(r.json()["ids"])
+
+    assert await ids("this_week", "rejected") == {new["id"]}
+    assert await ids("this_week", "applied") == {new["id"]}
+    assert await ids("last_week", "applied") == {old["id"]}
+    assert await ids("last_30_days", "applied") == {old["id"], new["id"]}
+    assert await ids("last_30_days", "replied") == {new["id"]}
+    assert await ids("all_time", "saved", b) == {j["id"] for j in (await client.get("/api/v1/jobs/", headers=b.headers)).json()}
+    assert old["id"] not in await ids("all_time", "saved", b)
+    assert (await client.get("/api/v1/jobs/stats/period/jobs?period=this_week&metric=bogus", headers=a.headers)).status_code == 400
     assert (await client.get("/api/v1/jobs/stats/period")).status_code in (401, 403)
 
 

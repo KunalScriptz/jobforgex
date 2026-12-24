@@ -293,6 +293,32 @@ def period_range(period: str, now: datetime, tz_name: str | None) -> tuple[datet
     raise ValueError(f"unknown period {period!r}")
 
 
+PERIOD_METRICS = ("saved", "applied", "replied", "interviews", "offers", "rejected")
+_MOVE_STATUS = {"interviews": JobStatus.INTERVIEW.value, "offers": JobStatus.OFFER.value, "rejected": JobStatus.REJECTED.value}
+
+
+async def period_job_ids(
+    db: AsyncSession, workspace_id: uuid.UUID, period: str, metric: str, now: datetime, tz_name: str | None
+) -> list[str]:
+    """The jobs behind one number of `period_summary` (same definitions as `_period_counts`), so
+    the board can show exactly what a stats tile counted."""
+    start, end, _, _ = period_range(period, now, tz_name)
+    if metric in _MOVE_STATUS:
+        q = select(func.distinct(JobEvent.job_id)).where(
+            JobEvent.workspace_id == workspace_id,
+            JobEvent.kind == "status_changed",
+            JobEvent.to_status == _MOVE_STATUS[metric],
+            JobEvent.occurred_at >= start,
+            JobEvent.occurred_at < end,
+        )
+    else:
+        col = Job.created_at if metric == "saved" else Job.applied_at
+        q = select(Job.id).where(Job.workspace_id == workspace_id, col >= start, col < end)
+        if metric == "replied":
+            q = q.where(Job.last_reply_at.isnot(None))
+    return [str(i) for i in (await db.execute(q)).scalars().all()]
+
+
 async def period_summary(
     db: AsyncSession, workspace_id: uuid.UUID, period: str, now: datetime, tz_name: str | None
 ) -> dict:
