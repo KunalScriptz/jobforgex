@@ -26,7 +26,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { downloadAs, type ExportFormat } from "@/lib/export-doc";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Mail } from "lucide-react";
+import { gmailApi, KIND_LABEL, STATUS_LABEL } from "@/api/gmail";
+import { useFeatures } from "@/hooks/use-features";
 
 import {
   AlertDialog,
@@ -70,7 +72,7 @@ const ACCENT: Record<string, { chip: string; ring: string; text: string; glow: s
   rose:    { chip: "bg-rose-500/10 text-rose-500",       ring: "hover:ring-rose-500/40",     text: "text-rose-500",     glow: "from-rose-500/20" },
 };
 
-type Tab = "insights" | "ai" | "notes" | "documents" | "company";
+type Tab = "insights" | "ai" | "notes" | "documents" | "company" | "emails";
 
 export function JobDetailDialog({ jobId, open, onOpenChange, initialToolId }: {
   jobId: string | null; open: boolean; onOpenChange: (v: boolean) => void;
@@ -85,6 +87,7 @@ export function JobDetailDialog({ jobId, open, onOpenChange, initialToolId }: {
   });
 
   const [tab, setTab] = useState<Tab>("ai");
+  const { features } = useFeatures();
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
   useEffect(() => {
     if (open && initialToolId) { setTab("ai"); setActiveToolId(initialToolId); }
@@ -138,6 +141,7 @@ export function JobDetailDialog({ jobId, open, onOpenChange, initialToolId }: {
               ["notes", "Notes", StickyNote],
               ["documents", "Documents", FolderOpen],
               ["company", "Company", Building2],
+              ...(features?.gmail ? [["emails", "Emails", Mail]] : []),
             ] as [Tab, string, any][]).map(([id, label, Icon]) => (
               <button
                 key={id}
@@ -160,6 +164,7 @@ export function JobDetailDialog({ jobId, open, onOpenChange, initialToolId }: {
           {tab === "notes" && <NotesTab job={job} />}
           {tab === "documents" && <DocumentsTab artifacts={artifacts} jobId={jobId!} job={job} />}
           {tab === "company" && <CompanyTab job={job} />}
+          {tab === "emails" && <EmailsTab jobId={jobId!} />}
           {tab === "ai" && (
             activeToolId
               ? <AiToolRunner jobId={jobId!} toolId={activeToolId} onBack={() => setActiveToolId(null)} job={job} />
@@ -1268,4 +1273,43 @@ function downloadText(name: string, content: string) {
   link.href = URL.createObjectURL(blob);
   link.download = name;
   link.click();
+}
+
+/** Emails JobForge read from the connected Gmail about this job, newest first. */
+function EmailsTab({ jobId }: { jobId: string }) {
+  const { data = [], isLoading } = useQuery({
+    queryKey: ["gmail", "job-emails", jobId],
+    queryFn: () => gmailApi.jobEmails(jobId),
+  });
+  if (isLoading) return <div className="text-sm text-muted-foreground">Loading…</div>;
+  if (!data.length) {
+    return (
+      <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+        No emails about this job yet. <Link to="/gmail" className="text-primary hover:underline">Connect Gmail</Link> and replies show up here.
+      </div>
+    );
+  }
+  return (
+    <ol className="relative space-y-4 border-l pl-5">
+      {data.map((e) => (
+        <li key={e.id} className="relative">
+          <span className="absolute -left-[27px] top-1 flex h-3 w-3 rounded-full border-2 border-background bg-primary" />
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>{formatDate(e.received_at)}</span>
+            {e.kind && <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-foreground">{KIND_LABEL[e.kind]}</span>}
+            {e.state === "applied" && e.to_status && <span>moved the card to {STATUS_LABEL[e.to_status] ?? e.to_status}</span>}
+            {e.state === "undone" && <span>(move undone)</span>}
+          </div>
+          <div className="mt-0.5 font-medium">{e.subject || "(no subject)"}</div>
+          <div className="text-xs text-muted-foreground">{e.from_name || e.from_email}</div>
+          {e.summary && <p className="mt-1 text-sm">{e.summary}</p>}
+          {e.gmail_url && (
+            <a href={e.gmail_url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-primary hover:underline">
+              Open in Gmail
+            </a>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
 }

@@ -29,6 +29,8 @@ PUBLIC_ROUTES = {
     # Chrome extension: authenticated with its own `jfx_` token, not the user JWT
     ("GET", "/api/v1/extension/profile"), ("POST", "/api/v1/extension/jobs"),
     ("GET", "/api/v1/extension/download"),
+    # Google's redirect after Gmail consent: the signed, expiring state is the credential
+    ("GET", "/api/v1/gmail/callback"),
     # infra / static
     ("GET", "/health"), ("GET", "/health/ready"), ("GET", "/health/live"),
     ("GET", "/"), ("GET", "/logo.png"), ("GET", "/extension-version.json"),
@@ -102,6 +104,7 @@ def test_digest_beat_schedule_is_opt_in(monkeypatch):
     try:
         monkeypatch.setattr(settings, "DIGEST_ENABLED", False)
         monkeypatch.setattr(settings, "FEATURE_DISCOVERY", False)
+        monkeypatch.setattr(settings, "FEATURE_GMAIL", False)
         importlib.reload(celery_module)
         assert celery_module.celery_app.conf.beat_schedule == {}
 
@@ -131,6 +134,7 @@ def test_discovery_beat_schedule_is_opt_in(monkeypatch):
     try:
         monkeypatch.setattr(settings, "DIGEST_ENABLED", False)
         monkeypatch.setattr(settings, "FEATURE_DISCOVERY", False)
+        monkeypatch.setattr(settings, "FEATURE_GMAIL", False)
         importlib.reload(celery_module)
         assert not any("discovery" in e["task"] for e in celery_module.celery_app.conf.beat_schedule.values())
 
@@ -192,3 +196,25 @@ def test_baseline_heal_path_is_ddl_only_and_idempotent():
         assert upper.startswith("ALTER TABLE"), stmt
         assert "ADD COLUMN IF NOT EXISTS" in upper, stmt
         assert "UPDATE " not in upper and "DELETE " not in upper, stmt
+
+
+def test_gmail_beat_schedule_is_opt_in(monkeypatch):
+    import app.celery_app as celery_module
+    from app.config import settings
+
+    try:
+        monkeypatch.setattr(settings, "DIGEST_ENABLED", False)
+        monkeypatch.setattr(settings, "FEATURE_DISCOVERY", False)
+        monkeypatch.setattr(settings, "FEATURE_GMAIL", False)
+        importlib.reload(celery_module)
+        assert celery_module.celery_app.conf.beat_schedule == {}
+
+        monkeypatch.setattr(settings, "FEATURE_GMAIL", True)
+        importlib.reload(celery_module)
+        schedule = celery_module.celery_app.conf.beat_schedule
+        assert {e["task"] for e in schedule.values()} == {"app.tasks.gmail.sync_all_gmail"}
+        # Gmail syncs stay on the default queue: no worker consumes a "gmail" queue.
+        assert not any("gmail" in k for k in celery_module.celery_app.conf.task_routes)
+    finally:
+        monkeypatch.undo()
+        importlib.reload(celery_module)

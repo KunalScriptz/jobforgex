@@ -80,6 +80,8 @@ jobs:
           ADMIN_EMAILS=${{ secrets.ADMIN_EMAILS }}
           FEATURE_PIPELINE=${{ vars.FEATURE_PIPELINE || secrets.FEATURE_PIPELINE }}
           FEATURE_GMAIL=${{ vars.FEATURE_GMAIL || secrets.FEATURE_GMAIL }}
+          GMAIL_REDIRECT_URI=${{ secrets.GMAIL_REDIRECT_URI }}
+          GMAIL_TOKEN_KEY=${{ secrets.GMAIL_TOKEN_KEY }}
           FEATURE_DISCOVERY=${{ vars.FEATURE_DISCOVERY || secrets.FEATURE_DISCOVERY }}
           DISCOVERY_PROXIES=${{ secrets.DISCOVERY_PROXIES }}
           EOF

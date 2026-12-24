@@ -151,5 +151,31 @@ const DEC_24_4: Release = {
   ],
 };
 
-export const RELEASES: Release[] = [DEC_24_4, DEC_24_3, DEC_24_2, DEC_24];
+const DEC_24_5: Release = {
+  id: "2026-12-24.5",
+  date: "Dec 24",
+  month: "December 2026",
+  items: [
+    {
+      type: "feature",
+      title: "Connect Gmail: your board updates itself",
+      description:
+        "Open the new Gmail page and connect your inbox (read-only). JobForge reads your job emails from the last 30 days and then every 15 minutes: rejections, next steps, interview invites and offers move the right card on their own, with an Undo button. Emails it isn't sure about wait under Needs review, and recruiters writing about jobs that aren't on your board become one-click suggestions (Add to Saved or Add as Applied).",
+    },
+    {
+      type: "feature",
+      title: "Emails on every job",
+      description:
+        "Each job now has an Emails tab: who wrote, what it said in one line, what changed on the card, and a link to open the email in Gmail. The daily digest also counts cards updated from Gmail and what's waiting for review.",
+    },
+    {
+      type: "improvement",
+      title: "Let it snow",
+      description:
+        "Happy holidays from JobForge. Snow falls until January 6; turn it off with \"Stop the snow\" in the sidebar.",
+    },
+  ],
+};
+
+export const RELEASES: Release[] = [DEC_24_5, DEC_24_4, DEC_24_3, DEC_24_2, DEC_24];
 export const LATEST_RELEASE = RELEASES[0];

@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { ListTodo, FileText, ClipboardCheck, Settings, Sparkles, LogOut, Map, ShieldCheck, Radar } from "lucide-react";
+import { ListTodo, FileText, ClipboardCheck, Settings, Sparkles, LogOut, Map, ShieldCheck, Radar, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import logoImg from "@/assets/logo.png";
@@ -10,6 +10,7 @@ import { useAuth } from "@/context/auth-context";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useTour } from "@/components/tour";
 import { WhatsNewPopup } from "@/components/whats-new-popup";
+import { SnowToggle } from "@/components/snowfall";
 import { useIsAdmin } from "@/hooks/use-admin";
 import { useFeatures } from "@/hooks/use-features";
 import { usersApi } from "@/api/users";
@@ -26,6 +27,9 @@ const NAV = [
 // Only shown when the deployment has FEATURE_DISCOVERY on (GET /workspace/features).
 const DISCOVERY_NAV = { to: "/discovery", label: "Discovery", icon: Radar, tour: "nav-discovery" } as const;
 
+// Only shown when the deployment has FEATURE_GMAIL on.
+const GMAIL_NAV = { to: "/gmail", label: "Gmail", icon: Mail, tour: "nav-gmail" } as const;
+
 // Shown only to admins (the server re-checks on every /admin request).
 const ADMIN_NAV = { to: "/admin", label: "Admin", icon: ShieldCheck, tour: "nav-admin" } as const;
 
@@ -39,7 +43,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const tour = useTour();
   const { isAdmin } = useIsAdmin();
   const { features } = useFeatures();
-  const base = features?.discovery ? [NAV[0], DISCOVERY_NAV, ...NAV.slice(1)] : NAV;
+  const extra = [...(features?.discovery ? [DISCOVERY_NAV] : []), ...(features?.gmail ? [GMAIL_NAV] : [])];
+  const base = [NAV[0], ...extra, ...NAV.slice(1)];
   const nav = isAdmin ? [...base, ADMIN_NAV] : base;
 
   async function signOut() {
@@ -86,6 +91,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="truncate font-medium">{ws?.name ?? "Workspace"}</div>
           <div className="mt-2 flex flex-col gap-1.5">
             <ThemeToggle />
+            <SnowToggle />
             <button onClick={tour.start} className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground">
               <Map className="h-3.5 w-3.5" /> Tour
             </button>

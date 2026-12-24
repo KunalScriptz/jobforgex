@@ -18,6 +18,8 @@ import WhatsNewPage from "@/pages/whats-new";
 import UnsubscribePage from "@/pages/unsubscribe";
 import AdminPage from "@/pages/admin";
 import DiscoveryPage from "@/pages/discovery";
+import GmailPage from "@/pages/gmail";
+import { Snowfall } from "@/components/snowfall";
 import { AdminRoute } from "@/components/admin-route";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -56,6 +58,7 @@ export default function App() {
         <Route path="/unsubscribe" element={<UnsubscribePage />} />
         <Route path="/jobs" element={<ProtectedRoute><JobsPage /></ProtectedRoute>} />
         <Route path="/discovery" element={<ProtectedRoute><DiscoveryPage /></ProtectedRoute>} />
+        <Route path="/gmail" element={<ProtectedRoute><GmailPage /></ProtectedRoute>} />
         <Route path="/resumes" element={<ProtectedRoute><ResumesPage /></ProtectedRoute>} />
         {/* Documents are generated from a job's Documents tab now. */}
         <Route path="/generate" element={<Navigate to="/jobs" replace />} />
@@ -70,6 +73,7 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <Toaster position="top-right" />
+      <Snowfall />
     </TourProvider>
   );
 }

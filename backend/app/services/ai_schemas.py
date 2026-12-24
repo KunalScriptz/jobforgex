@@ -178,6 +178,42 @@ class BuilderSuggestions(_Out):
     suggestions: list[Suggestion] = Field(description="8 to 15 suggestions across sections.")
 
 
+# --------------------------------------------------------------------------- gmail_triage
+def _clamp_unit(v: Any) -> float:
+    try:
+        n = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return max(0.0, min(1.0, n))
+
+
+Confidence = Annotated[float, BeforeValidator(_clamp_unit), WithJsonSchema({"type": "number", "minimum": 0, "maximum": 1})]
+EmailKind = Literal["rejection", "next_step", "interview", "offer", "applied_confirmation", "new_job", "other"]
+
+
+class EmailVerdict(_Out):
+    email_id: str = Field(description="The id from the email's <<<EMAIL id=...>>> marker, e.g. 'E3'.")
+    kind: EmailKind = Field(description=(
+        "rejection: the employer declines. next_step: moving forward without a scheduled interview yet "
+        "(assessment, take-home, recruiter screen request, 'we'd like to learn more'). interview: an "
+        "interview is scheduled or being scheduled. offer: a job offer. applied_confirmation: an "
+        "automatic 'we received your application'. new_job: a recruiter or employer reaching out about "
+        "a specific role the candidate hasn't applied to. other: anything else (newsletters, job alerts "
+        "listing many jobs, marketing, personal mail)."
+    ))
+    confidence: Confidence = Field(description="0 to 1: how sure you are about kind AND job_id together.")
+    job_id: str | None = Field(description="The J-id of the tracked job this email is about, only when company (and role, if the email names one) clearly match. Otherwise null.")
+    company: str = Field(description="The hiring company's name as written in the email, or empty.")
+    role: str = Field(description="The job title the email is about, or empty.")
+    summary: str = Field(description="One short sentence for the candidate, at most 160 characters, e.g. 'Declined after the first round.'")
+    interview_at: str | None = Field(description="For interview emails with a specific date and time: ISO 8601 with the UTC offset given or implied by the email, e.g. '2027-01-08T15:00:00+05:30'. Otherwise null.")
+    job_url: str | None = Field(description="For new_job: the link to the job posting if the email has one. Otherwise null.")
+
+
+class GmailTriage(_Out):
+    emails: list[EmailVerdict] = Field(description="Exactly one verdict per email.")
+
+
 # --------------------------------------------------------------------------- registry
 @dataclass(frozen=True)
 class OutputSpec:
@@ -195,6 +231,7 @@ OUTPUTS: dict[str, OutputSpec] = {
     "builder_job_match": OutputSpec("submit_job_match", "Submit the resume-to-job match analysis.", JobMatch),
     "builder_score": OutputSpec("submit_content_audit", "Submit the resume content audit.", BuilderScore),
     "builder_suggestions": OutputSpec("submit_suggestions", "Submit the resume edit suggestions.", BuilderSuggestions),
+    "gmail_triage": OutputSpec("submit_email_verdicts", "Submit one verdict for every email.", GmailTriage),
 }
 
 # Not part of strict mode (or not enforced by it); dropped from the generated schemas.

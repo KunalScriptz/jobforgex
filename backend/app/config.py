@@ -110,6 +110,19 @@ class Settings(BaseSettings):
     # How long un-triaged ("new") postings stay in the inbox before the daily cleanup drops them.
     DISCOVERY_RETENTION_DAYS: int = 30
 
+    # Gmail connector (behind FEATURE_GMAIL). Reads job emails with the gmail.readonly scope, moves
+    # cards on confident replies, and suggests jobs that aren't on the board yet.
+    # The OAuth callback defaults to GOOGLE_REDIRECT_URI's host + /api/v1/gmail/callback.
+    GMAIL_REDIRECT_URI: str = ""
+    # Key for encrypting stored Gmail refresh tokens. Empty: derived from JWT_SECRET (rotating
+    # JWT_SECRET then means everyone reconnects Gmail once).
+    GMAIL_TOKEN_KEY: str = ""
+    GMAIL_BACKFILL_DAYS: int = 30
+    # Cap on emails sent to the AI per connection per sync; the rest wait for the next sync.
+    GMAIL_AI_MAX_PER_RUN: int = 150
+    # A status change is applied without asking only at or above this confidence (0-1).
+    GMAIL_AUTO_CONFIDENCE: float = 0.8
+
     # App
     ENVIRONMENT: str = "development"
     LOG_LEVEL: str = "INFO"

@@ -59,6 +59,21 @@ def collect_stats(session: Session, workspace_id, since: datetime, today: date |
             ResumeVersion.workspace_id == workspace_id, ResumeVersion.created_at >= since
         ).count(),
         "ai_cost": sum(float(c.total_cost or 0) for c in costs),
+        **_gmail_stats(session, workspace_id, since),
+    }
+
+
+def _gmail_stats(session: Session, workspace_id, since: datetime) -> dict:
+    """Only for workspaces with Gmail connected: cards moved by email, and what waits for the user."""
+    from app.models.gmail import SIGNAL_APPLIED, SIGNAL_REVIEW, SIGNAL_SUGGESTED, EmailSignal, GmailConnection
+
+    if not session.query(GmailConnection).filter(GmailConnection.workspace_id == workspace_id).count():
+        return {}
+    signals = session.query(EmailSignal).filter(EmailSignal.workspace_id == workspace_id)
+    return {
+        "gmail_updated": signals.filter(EmailSignal.state == SIGNAL_APPLIED, EmailSignal.updated_at >= since).count(),
+        "gmail_review": signals.filter(EmailSignal.state == SIGNAL_REVIEW).count(),
+        "gmail_suggested": signals.filter(EmailSignal.state == SIGNAL_SUGGESTED).count(),
     }
 
 
@@ -75,6 +90,12 @@ def build_digest_html(workspace_name: str, stats: dict, unsubscribe_url: str) ->
         ("Resume versions", str(stats["resume_versions"])),
         ("AI cost", f"${stats['ai_cost']:.4f}"),
     ]
+    if "gmail_updated" in stats:
+        rows += [
+            ("Cards updated from Gmail", str(stats["gmail_updated"])),
+            ("Gmail updates to review", str(stats["gmail_review"])),
+            ("Jobs suggested from Gmail", str(stats["gmail_suggested"])),
+        ]
     body_rows = "".join(
         f'<tr><td style="{cell}">{esc(label)}</td>'
         f'<td style="{cell};text-align:right;font-weight:600;color:#00a698">{esc(value)}</td></tr>'

@@ -15,6 +15,7 @@ from app.models.download_log import DownloadLog
 from app.models.prompt_log import PromptLog
 from app.models.admin import InstanceSetting, SignupAllowlist, AIFailureLog, AdminAuditLog
 from app.models.discovery import DiscoverySearch, DiscoveredJob
+from app.models.gmail import GmailConnection, EmailSignal
 
 __all__ = [
     "User",
@@ -48,4 +49,6 @@ __all__ = [
     "AdminAuditLog",
     "DiscoverySearch",
     "DiscoveredJob",
+    "GmailConnection",
+    "EmailSignal",
 ]

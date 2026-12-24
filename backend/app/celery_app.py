@@ -15,6 +15,7 @@ celery_app = Celery(
         "app.tasks.digest",
         "app.tasks.discovery",
         "app.tasks.email",
+        "app.tasks.gmail",
     ],
 )
 
@@ -29,11 +30,11 @@ celery_app.conf.update(
     task_reject_on_worker_lost=True,
 )
 
-# Queue routing skeleton for the upcoming pipeline / gmail / discovery work. Tasks that are
+# Queue routing for the pipeline / discovery work (Gmail syncs are short and stay on the default
+# queue). Tasks that are
 # not matched here keep using the default "celery" queue, which the general worker consumes.
 celery_app.conf.task_routes = {
     "app.tasks.pipeline.*": {"queue": "pipeline"},
-    "app.tasks.gmail.*": {"queue": "gmail"},
     "app.tasks.discovery.*": {"queue": "discovery"},
 }
 
@@ -68,6 +69,14 @@ if settings.FEATURE_DISCOVERY:
             },
         }
     )
+
+# Gmail: every connected mailbox every 15 minutes. Incremental (history API), so a quiet mailbox
+# costs one Gmail call and no AI.
+if settings.FEATURE_GMAIL:
+    celery_app.conf.beat_schedule["sync-gmail"] = {
+        "task": "app.tasks.gmail.sync_all_gmail",
+        "schedule": crontab(minute="*/15"),
+    }
 
 # The admin summary goes only to ADMIN_EMAILS, so it is scheduled whenever an admin is configured
 # (independent of DIGEST_ENABLED, which governs the per-user digests). The task itself still
