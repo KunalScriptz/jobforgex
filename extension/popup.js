@@ -23,14 +23,12 @@ $("test").addEventListener("click", async () => {
   if (!host || !token) { setStatus("Enter host and token.", "err"); return; }
   setStatus("Testing…");
   try {
-    const res = await fetch(`${host}/api/v1/extension/jobs`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ company: "__test__", title: "__test__" }),
+    // Read-only check: never creates a job.
+    const res = await fetch(`${host}/api/v1/extension/profile`, {
+      headers: { Authorization: `Bearer ${token}` },
     });
     if (res.status === 401) setStatus("Token rejected.", "err");
-    else if (res.status === 400) setStatus("Connected — token OK.", "ok");
-    else if (res.ok) setStatus("Connected — test job saved.", "ok");
+    else if (res.ok) setStatus("Connected — token OK.", "ok");
     else setStatus(`Unexpected ${res.status}.`, "err");
   } catch (e) {
     setStatus(e.message, "err");

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "JobForge Autofill",
-  "version": "1.4.0",
-  "description": "Save jobs to your JobForge board and autofill applications from any job posting.",
+  "version": "1.5.0",
+  "description": "Save jobs to your JobForge board from job sites, Gmail and Google Drive, and autofill applications.",
   "permissions": [
     "storage"
   ],
@@ -25,6 +25,9 @@
   "content_scripts": [
     {
       "matches": [
+        "*://docs.google.com/*",
+        "*://drive.google.com/*",
+        "*://mail.google.com/*",
         "*://*.greenhouse.io/*",
         "*://*.lever.co/*",
         "*://*.ashbyhq.com/*",

@@ -8,6 +8,7 @@ other caller is told `duplicate=True` with the winner's id.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -35,7 +36,11 @@ async def default_board_id(db: AsyncSession, workspace_id: uuid.UUID) -> uuid.UU
         )
     ).scalar_one_or_none()
     if board_id is None:
-        raise NoBoardError("No board found")
+        # The user can delete every board; recreate a default one rather than failing the save.
+        board = Board(workspace_id=workspace_id, name=f"{datetime.now(timezone.utc).year} Job Search")
+        db.add(board)
+        await db.flush()
+        board_id = board.id
     return board_id
 
 

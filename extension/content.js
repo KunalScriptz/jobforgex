@@ -346,16 +346,41 @@
       const s = cleanLocText(v);
       if (!s || s.length > 80) return "";
       if (/^(hybrid|on[-\s]?site|onsite|remote|full[-\s]?time|part[-\s]?time|contract|internship)$/i.test(s)) return "";
-      if (/(applicant|apply|ago|reposted|promoted|school alumni|works here|response insights|job poster|hiring team|premium|match details|tailor my resume)/i.test(s)) return "";
+      if (/(applicant|apply|ago|reposted|promoted|school alumni|works here|response insights|job poster|hiring team|premium|match details|tailor my resume|feed|notification|messaging|my network|for business|viewed|saved|easy apply|results?\b|people|connections?|followers?)/i.test(s)) return "";
       // City/country formats, regions, or "Remote" with a country are OK.
       if (/,/.test(s) || /\b(remote|singapore|malaysia|india|indonesia|philippines|australia|new zealand|united states|united kingdom|canada|germany|france|netherlands|uae|dubai|bay area)\b/i.test(s)) return s;
       return "";
     }
-    function linkedInLocationFromTopCard() {
-      const topCard = document.querySelector(
-        '.job-details-jobs-unified-top-card, .jobs-unified-top-card, .top-card-layout, .jobs-search__job-details--container'
+    // Text that belongs to LinkedIn's chrome, not the selected job: nav bar, results list, header.
+    const LI_EXCLUDE = 'nav, header, [role="navigation"], .global-nav, .scaffold-layout__list, .jobs-search-results-list, [class*="jobs-search-results"], [class*="job-card"], .visually-hidden, .a11y-text';
+    function linkedInDetailsRoot() {
+      return document.querySelector(
+        '.job-details-jobs-unified-top-card, .jobs-unified-top-card, .top-card-layout, .jobs-search__job-details--container, .jobs-details, .job-view-layout, [class*="job-details"], .scaffold-layout__detail'
       );
-      const roots = topCard ? [topCard] : [document];
+    }
+    function linkedInLocationFromTopCard() {
+      const detail = linkedInDetailsRoot();
+      // 1. The meta line under the title: "Singapore, Singapore · 3 months ago · Over 100 people clicked apply".
+      //    Its first bullet chunk is the location. Pick the smallest element that holds the whole line.
+      const metaRoots = detail ? [detail] : [document];
+      for (const root of metaRoots) {
+        const lines = [];
+        for (const el of Array.from(root.querySelectorAll("span, div, p"))) {
+          if (el.closest(LI_EXCLUDE)) continue;
+          const raw = text(el);
+          if (!raw || raw.length > 300 || !/[·•]/.test(raw)) continue;
+          if (!/\b(ago|applicants?|clicked apply|people|reposted|posted)\b/i.test(raw)) continue;
+          lines.push(raw);
+        }
+        lines.sort((a, b) => a.length - b.length);
+        for (const raw of lines) {
+          const first = raw.split(/[·•]/)[0].trim();
+          const v = looksLikeLocation(first) || (/^remote$/i.test(first) ? "Remote" : "");
+          if (v) return v;
+        }
+      }
+      if (!detail) return ""; // no job pane found: don't guess from the page chrome
+      // 2. Known (older) top-card selectors, still inside the details pane only.
       const selectors = [
         '.job-details-jobs-unified-top-card__primary-description-container span',
         '.job-details-jobs-unified-top-card__tertiary-description-container span',
@@ -364,23 +389,13 @@
         '.jobs-unified-top-card__subtitle-primary-grouping span',
         '.jobs-unified-top-card__bullet',
         '.topcard__flavor--bullet',
-        '.topcard__flavor.topcard__flavor--bullet',
         '[class*="primary-description"] span',
         '[class*="tertiary-description"] span',
       ];
-      for (const root of roots) {
-        for (const sel of selectors) {
-          for (const el of Array.from(root.querySelectorAll(sel))) {
-            const v = looksLikeLocation(text(el));
-            if (v) return v;
-          }
-        }
-        // Last LinkedIn fallback: inspect short visible chunks near the selected
-        // top card. This catches text nodes whose wrapper class changed.
-        for (const el of Array.from(root.querySelectorAll("span, div"))) {
-          const raw = text(el);
-          if (!raw || raw.length > 180) continue;
-          const v = looksLikeLocation(raw);
+      for (const sel of selectors) {
+        for (const el of Array.from(detail.querySelectorAll(sel))) {
+          if (el.closest(LI_EXCLUDE)) continue;
+          const v = looksLikeLocation(text(el));
           if (v) return v;
         }
       }
@@ -490,7 +505,86 @@
     return s;
   }
 
+  // ---------- Gmail / Google Drive ----------------------------------------
+  // Job links often arrive by email or as shared files. There the job-page heuristics above would
+  // return junk ("Inbox (3)"), so these pages get their own scraping, and selected text fills fields.
+
+  const GOOGLE_APP = /^(mail|drive|docs)\.google\.com$/i.test(location.hostname);
+  const IS_GMAIL = /^mail\.google\.com$/i.test(location.hostname);
+
+  // Sender domains that say nothing about the employer.
+  const NON_EMPLOYER_DOMAINS = /(^|\.)(gmail|googlemail|google|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|aol|proton|protonmail|zoho|rediffmail|gmx|mail|yandex|linkedin|indeed|indeedemail|naukri|glassdoor|monster|foundit|wellfound|angel|ziprecruiter|dice|instahyre|hirist|iimjobs|shine|jobstreet|seek|greenhouse|greenhouse-mail|lever|hire|ashbyhq|workable|workablemail|smartrecruiters|myworkday|workday|jobvite|icims|bamboohr|breezy|recruitee|teamtailor|successfactors|taleo|otta|welcometothejungle|cutshort|turing|toptal|upwork|mailchimp|sendgrid|amazonses|hubspot|substack)\.[a-z.]+$/i;
+
+  function brandFromDomain(domain) {
+    const labels = String(domain || "").toLowerCase().split(".").filter(Boolean);
+    if (labels.length < 2) return "";
+    const sld = labels.length >= 3 && /^(co|com|org|net|ac)$/.test(labels[labels.length - 2]) && labels[labels.length - 1].length === 2;
+    return prettify(labels[labels.length - (sld ? 3 : 2)]);
+  }
+
+  /** "Re: Fwd: Senior AI Engineer at Solumn" -> { title, company }. */
+  function parseJobSubject(subject) {
+    let s = String(subject || "").replace(/^\s*((re|fwd?|fw|aw|tr)\s*:\s*)+/i, "").replace(/\s+/g, " ").trim();
+    if (!s) return { title: "", company: "" };
+    let company = "";
+    let title = s;
+    const at = s.match(/^(.*?)\s+(?:at|@|with)\s+([^|–—:-]+?)\s*(?:[|–—:-].*)?$/i);
+    if (at && at[1] && at[2] && at[2].split(" ").length <= 5) { title = at[1]; company = at[2]; }
+    // "Job opportunity: X", "Application for the X role", "Interview for X position"
+    const lead = title.match(/^(?:.*?\b(?:opportunity|opening|application|applying|interview|invitation|position|role|job|vacancy|hiring)\b\s*(?:for|:|-|–|—)\s*)(?:the\s+|an?\s+)?(.+)$/i);
+    if (lead && lead[1]) title = lead[1];
+    title = title.replace(/\s+(?:role|position|opening|vacancy)\s*$/i, "").replace(/^["'“]|["'”]$/g, "").trim();
+    return { title, company: company.trim() };
+  }
+
+  function unwrapGoogleRedirect(href) {
+    try {
+      const u = new URL(href, location.href);
+      if (/(^|\.)google\.com$/i.test(u.hostname) && u.pathname === "/url") return u.searchParams.get("q") || u.searchParams.get("url") || href;
+    } catch (_) {}
+    return href;
+  }
+
+  const JOB_LINK = /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|myworkdayjobs\.com|smartrecruiters\.com|jobvite\.com|icims\.com|bamboohr\.com|breezy\.hr|recruitee\.com|teamtailor\.com|linkedin\.com\/jobs|indeed\.[a-z.]+\/(viewjob|rc\/clk|job)|naukri\.com\/job|wellfound\.com\/jobs|\/careers?\b|\/jobs?\b|\/apply\b|\/positions?\b|\/openings?\b|\/vacanc)/i;
+
+  function jobLinkIn(root) {
+    if (!root) return "";
+    const links = Array.from(root.querySelectorAll("a[href]"))
+      .map((a) => unwrapGoogleRedirect(a.getAttribute("href")))
+      .filter((h) => /^https?:\/\//i.test(h) && !/unsubscribe|preferences|privacy|mailto:|\/settings/i.test(h) && !/^https?:\/\/(mail|accounts|support)\.google\.com/i.test(h));
+    return links.find((h) => JOB_LINK.test(h)) || "";
+  }
+
+  function labelledLine(textBlock, labels) {
+    const m = String(textBlock || "").match(new RegExp(`(?:^|\\n)\\s*(?:${labels})\\s*[:\\-–]\\s*([^\\n]{2,120})`, "i"));
+    return m ? m[1].trim() : "";
+  }
+
+  function scrapeGmail() {
+    const subject = text(document.querySelector("h2.hP"));
+    // The newest expanded message in the open thread.
+    const bodies = Array.from(document.querySelectorAll(".a3s")).filter((b) => b.offsetParent !== null);
+    const body = bodies[bodies.length - 1] || null;
+    const bodyText = body ? text(body) : "";
+    const senders = Array.from(document.querySelectorAll(".gD[email]"));
+    const senderEmail = (senders[senders.length - 1] || senders[0])?.getAttribute("email") || "";
+    const senderDomain = senderEmail.split("@")[1] || "";
+
+    const fromSubject = parseJobSubject(subject);
+    let company = fromSubject.company || labelledLine(bodyText, "company|employer|organi[sz]ation");
+    if (!company && senderDomain && !NON_EMPLOYER_DOMAINS.test(senderDomain)) company = brandFromDomain(senderDomain);
+    return {
+      company,
+      title: labelledLine(bodyText, "job title|position|role|designation") || fromSubject.title,
+      url: jobLinkIn(body) || location.href,
+      description: bodyText.slice(0, 20000),
+      location: labelledLine(bodyText, "location|job location|work location|based in"),
+    };
+  }
+
   function scrape() {
+    if (IS_GMAIL) return scrapeGmail();
+    if (GOOGLE_APP) return { company: "", title: "", url: location.href, description: "", location: "" };
     return {
       company: cleanCompany(guessCompany()),
       title: guessTitle(),
@@ -500,49 +594,89 @@
     };
   }
 
-  // ---------- UI --------------------------------------------------------
+  // ---------- Selected text -> field ------------------------------------
 
+  const FIELD_IDS = { title: "jf-title", company: "jf-company", location: "jf-location", url: "jf-url", description: "jf-desc" };
+  const FIELD_LABELS = { title: "Title", company: "Company", location: "Location", description: "Description", url: "URL" };
+  const ROLE_WORDS = /\b(engineer|developer|programmer|manager|scientist|analyst|designer|lead|intern(ship)?|architect|consultant|specialist|director|head of|officer|associate|researcher|recruiter|administrator|executive|coordinator|technician|strategist|writer|editor|marketer|accountant|sde|swe|devops|sre|qa|tester|product owner|founding|staff|principal|vp\b|cto|ceo|fellow|trainee|apprentice)\b/i;
+  const COMPANY_WORDS = /\b(inc|llc|ltd|limited|pvt|private|corp|corporation|gmbh|plc|labs?|technologies|technology|tech|solutions|systems|software|ventures|studios?|group|holdings|ai|bank|capital|consulting|services|networks|health|games)\b\.?$/i;
+  const PLACE_WORDS = /\b(remote|hybrid|on[-\s]?site|singapore|malaysia|india|indonesia|philippines|thailand|vietnam|japan|korea|china|hong kong|australia|new zealand|united states|usa|u\.s\.|united kingdom|uk|canada|germany|france|netherlands|ireland|spain|italy|sweden|switzerland|poland|portugal|uae|dubai|abu dhabi|saudi|israel|bengaluru|bangalore|hyderabad|chennai|mumbai|pune|delhi|gurgaon|gurugram|noida|kolkata|kochi|ahmedabad|london|berlin|munich|amsterdam|paris|dublin|zurich|toronto|vancouver|new york|san francisco|seattle|austin|boston|chicago|sydney|melbourne|tokyo|kuala lumpur|jakarta|manila|bangkok)\b/i;
+
+  function classifySelection(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return null;
+    if (/^https?:\/\/\S+$/i.test(s)) return "url";
+    const lines = s.split(/\n+/).filter((l) => l.trim());
+    if (s.length > 160 || lines.length >= 3) return "description";
+    const words = s.split(/\s+/).length;
+    if (PLACE_WORDS.test(s) && words <= 8 && !ROLE_WORDS.test(s)) return "location";
+    if (/^[A-Z][\w .'-]+,\s*[A-Z][\w .'-]+$/.test(s) && words <= 6 && !ROLE_WORDS.test(s)) return "location"; // "Austin, Texas"
+    if (ROLE_WORDS.test(s)) return "title";
+    if (COMPANY_WORDS.test(s) && words <= 6) return "company";
+    return words <= 12 ? "title" : "description";
+  }
+
+  function selectedText() {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || sel.isCollapsed) return "";
+    const node = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+    if (node && node.closest && node.closest("#jobforge-panel, #jobforge-fab-wrap")) return "";
+    return sel.toString().replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").trim();
+  }
+
+  // ---------- UI --------------------------------------------------------
+  // A small round button: drag it anywhere, × hides it until the page is refreshed.
+
+  const wrap = document.createElement("div");
+  wrap.id = "jobforge-fab-wrap";
   const fab = document.createElement("button");
   fab.id = "jobforge-fab";
-  const iconUrl = chrome.runtime.getURL("icon-32.png");
-  fab.innerHTML = `<img src="${iconUrl}" alt="" /> Save to JobForge`;
-  document.documentElement.appendChild(fab);
+  fab.type = "button";
+  fab.title = "Save to JobForge (drag to move)";
+  fab.setAttribute("aria-label", "Save to JobForge");
+  fab.innerHTML = `<img src="${chrome.runtime.getURL("icon-32.png")}" alt="" />`;
+  const hideBtn = document.createElement("button");
+  hideBtn.id = "jobforge-fab-close";
+  hideBtn.type = "button";
+  hideBtn.title = "Hide until you refresh the page";
+  hideBtn.setAttribute("aria-label", "Hide JobForge button");
+  hideBtn.textContent = "×";
+  wrap.append(fab, hideBtn);
+  document.documentElement.appendChild(wrap);
 
-  // Default position: bottom-right. Restore per-site override if present.
-  const POS_KEY = "jobforge_fab_pos_v1";
+  const POS_KEY = "jobforge_fab_pos_v2";
   requestAnimationFrame(() => {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(POS_KEY) || "null"); } catch (_) {}
-    if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
-      applyPos(saved.left, saved.top);
-    } else {
-      applyPos(window.innerWidth - fab.offsetWidth - 24, window.innerHeight - fab.offsetHeight - 24);
-    }
+    if (saved && typeof saved.left === "number" && typeof saved.top === "number") applyPos(saved.left, saved.top);
+    else applyPos(window.innerWidth - wrap.offsetWidth - 20, window.innerHeight - wrap.offsetHeight - 20);
+  });
+  window.addEventListener("resize", () => {
+    const r = wrap.getBoundingClientRect();
+    applyPos(r.left, r.top);
   });
 
   function applyPos(left, top) {
-    const maxL = Math.max(0, window.innerWidth - fab.offsetWidth - 4);
-    const maxT = Math.max(0, window.innerHeight - fab.offsetHeight - 4);
-    const l = Math.min(Math.max(0, left), maxL);
-    const t = Math.min(Math.max(0, top), maxT);
-    // Use setProperty with 'important' so we override the !important defaults
-    // (inline styles otherwise lose to stylesheet !important rules).
-    fab.style.setProperty("left", l + "px", "important");
-    fab.style.setProperty("top", t + "px", "important");
-    fab.style.setProperty("right", "auto", "important");
-    fab.style.setProperty("bottom", "auto", "important");
+    const maxL = Math.max(0, window.innerWidth - wrap.offsetWidth - 4);
+    const maxT = Math.max(0, window.innerHeight - wrap.offsetHeight - 4);
+    // setProperty(..., "important") so page stylesheets can't override the position.
+    wrap.style.setProperty("left", Math.min(Math.max(0, left), maxL) + "px", "important");
+    wrap.style.setProperty("top", Math.min(Math.max(0, top), maxT) + "px", "important");
     if (panel) positionPanel();
   }
 
-  // Drag handling — treat as drag only if pointer moved > 5px.
+  // Drag: only counts as a drag past 5px, so a plain click still opens the panel.
   let dragging = false;
   let didDrag = false;
   let startX = 0, startY = 0, startL = 0, startT = 0;
+  let pendingSelection = "";
   fab.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
+    // Read the selection now: the click that follows can clear it.
+    pendingSelection = selectedText();
     dragging = true;
     didDrag = false;
-    const rect = fab.getBoundingClientRect();
+    const rect = wrap.getBoundingClientRect();
     startX = e.clientX; startY = e.clientY;
     startL = rect.left; startT = rect.top;
     fab.setPointerCapture(e.pointerId);
@@ -553,48 +687,145 @@
     const dy = e.clientY - startY;
     if (!didDrag && Math.hypot(dx, dy) < 5) return;
     didDrag = true;
+    wrap.classList.add("dragging");
     applyPos(startL + dx, startT + dy);
   });
   fab.addEventListener("pointerup", (e) => {
     if (!dragging) return;
     dragging = false;
+    wrap.classList.remove("dragging");
     try { fab.releasePointerCapture(e.pointerId); } catch (_) {}
     if (didDrag) {
-      const rect = fab.getBoundingClientRect();
+      const rect = wrap.getBoundingClientRect();
       try { localStorage.setItem(POS_KEY, JSON.stringify({ left: rect.left, top: rect.top })); } catch (_) {}
     }
   });
+  // Keep the page's text selection when pressing the button.
+  fab.addEventListener("mousedown", (e) => e.preventDefault());
 
   let panel = null;
   fab.addEventListener("click", () => {
     if (didDrag) { didDrag = false; return; }
-    if (panel) { panel.remove(); panel = null; return; }
-    openPanel();
+    if (panel) { closePanel(); return; }
+    openPanel(pendingSelection);
   });
+  hideBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closePanel();
+    wrap.remove(); // in memory only: a refresh brings it back
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && panel) closePanel(); });
+
+  function closePanel() {
+    if (!panel) return;
+    panel.remove();
+    panel = null;
+    document.removeEventListener("mouseup", onPageSelection, true);
+    document.removeEventListener("keyup", onPageSelection, true);
+  }
 
   function positionPanel() {
     if (!panel) return;
-    const rect = fab.getBoundingClientRect();
+    const rect = wrap.getBoundingClientRect();
     const panelW = 340;
-    const panelH = Math.min(window.innerHeight - 40, 520);
-    // Prefer opening above the fab; flip below if not enough room.
+    const panelH = Math.min(panel.offsetHeight || 520, window.innerHeight - 20);
+    // Prefer opening above the button; flip below if there's no room.
     let top = rect.top - panelH - 10;
-    if (top < 10) top = rect.bottom + 10;
+    if (top < 10) top = Math.min(rect.bottom + 10, window.innerHeight - panelH - 10);
     let left = rect.left + rect.width / 2 - panelW / 2;
     left = Math.min(Math.max(8, left), window.innerWidth - panelW - 8);
     panel.style.setProperty("left", left + "px", "important");
-    panel.style.setProperty("top", top + "px", "important");
-    panel.style.setProperty("right", "auto", "important");
-    panel.style.setProperty("bottom", "auto", "important");
+    panel.style.setProperty("top", Math.max(10, top) + "px", "important");
   }
 
-  function openPanel() {
+  // Which field the last selection went into, and what it held before, so "move to" can undo it.
+  let lastApplied = null;
+  let lastSelectionText = "";
+
+  function field(name) { return panel && panel.querySelector("#" + FIELD_IDS[name]); }
+
+  function applySelection(sel, target) {
+    if (!panel || !sel) return;
+    if (lastApplied && lastApplied.text === sel) {
+      // Moving the same selection: put back what the old field had.
+      const old = field(lastApplied.field);
+      if (old) old.value = lastApplied.prev;
+    }
+    const to = target || classifySelection(sel);
+    const el = field(to);
+    if (!el) return;
+    lastApplied = { text: sel, field: to, prev: el.value };
+    el.value = to === "company" ? cleanCompany(sel) : sel;
+    if (to === "description") {
+      // A pasted posting often carries labelled lines: use them for fields that are still empty.
+      const fill = (name, labels) => {
+        const f = field(name);
+        const v = labelledLine(sel, labels);
+        if (f && v && !f.value.trim()) f.value = v;
+      };
+      fill("title", "job title|position|role|designation");
+      fill("company", "company|employer|organi[sz]ation");
+      fill("location", "location|job location|work location|based in");
+      const link = (sel.match(/https?:\/\/[^\s)>"']+/) || [])[0];
+      const urlField = field("url");
+      if (link && urlField && GOOGLE_APP && urlField.value === location.href) urlField.value = link;
+    }
+    renderSelectionBar();
+  }
+
+  function renderSelectionBar() {
+    const bar = panel && panel.querySelector("#jf-selbar");
+    if (!bar) return;
+    if (!lastApplied) { bar.hidden = true; return; }
+    const flat = lastApplied.text.replace(/\s+/g, " ");
+    const preview = flat.length > 40 ? flat.slice(0, 40) + "…" : flat;
+    const others = ["title", "company", "location", "description"].filter((f) => f !== lastApplied.field);
+    bar.hidden = false;
+    bar.innerHTML = "";
+    const label = document.createElement("div");
+    label.className = "jf-sel-label";
+    label.textContent = `Selection “${preview}” → ${FIELD_LABELS[lastApplied.field]}`;
+    const row = document.createElement("div");
+    row.className = "jf-sel-row";
+    const hint = document.createElement("span");
+    hint.textContent = "Move to:";
+    row.appendChild(hint);
+    for (const f of others) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "jf-chip";
+      b.textContent = FIELD_LABELS[f];
+      b.addEventListener("click", () => applySelection(lastApplied.text, f));
+      row.appendChild(b);
+    }
+    bar.append(label, row);
+  }
+
+  function onPageSelection(e) {
+    if (!panel || (e.target && e.target.closest && e.target.closest("#jobforge-panel, #jobforge-fab-wrap"))) return;
+    setTimeout(() => {
+      const sel = selectedText();
+      if (sel && sel.length >= 2 && sel !== lastSelectionText) {
+        lastSelectionText = sel;
+        applySelection(sel);
+      }
+    }, 0);
+  }
+
+  function openPanel(initialSelection) {
     const data = scrape();
+    lastApplied = null;
+    lastSelectionText = "";
     panel = document.createElement("div");
     panel.id = "jobforge-panel";
+    const hint = GOOGLE_APP
+      ? `<div class="jf-hint">Select text on the page (a job title, company, location or the whole posting) and it fills the matching field.${/^docs\./i.test(location.hostname) ? " Google Docs doesn't expose selected text: copy and paste it here instead." : ""}</div>`
+      : `<div class="jf-hint">Tip: select text on the page to fill a field.</div>`;
     panel.innerHTML = `
-      <button class="close" title="Close">×</button>
+      <button class="close" title="Close (Esc)">×</button>
       <h3>Save this job</h3>
+      ${hint}
+      <div class="jf-selbar" id="jf-selbar" hidden></div>
       <div class="field"><label>Company</label><input id="jf-company" name="jf-company" autocomplete="on" /></div>
       <div class="field"><label>Title</label><input id="jf-title" name="jf-title" autocomplete="on" /></div>
       <div class="field"><label>Location</label><input id="jf-location" name="jf-location" autocomplete="on" list="jf-location-list" placeholder="e.g. Remote · Bengaluru, IN" /></div>
@@ -613,10 +844,7 @@
     panel.querySelector("#jf-location").value = data.location || "";
     panel.querySelector("#jf-url").value = data.url;
     panel.querySelector("#jf-desc").value = data.description || "";
-    // Populate location suggestions: prior saves + a seeded list of common
-    // job locations so suggestions show up even on first use / when the
-    // scraper failed to detect a location. The <datalist> filters as the
-    // user types.
+    // Location suggestions: prior saves + common job locations. The <datalist> filters as you type.
     const SEED_LOCATIONS = [
       "Remote", "Remote, India", "Remote, US", "Remote, EU", "Hybrid",
       "Bengaluru, IN", "Bangalore, IN", "Hyderabad, IN", "Chennai, IN",
@@ -635,7 +863,7 @@
       "Dubai, AE", "Abu Dhabi, AE", "Riyadh, SA", "Tel Aviv, IL",
     ];
     const renderLocationOptions = (values) => {
-      const dl = panel.querySelector("#jf-location-list");
+      const dl = panel && panel.querySelector("#jf-location-list");
       if (!dl) return;
       const seen = new Set();
       const merged = [];
@@ -645,7 +873,7 @@
         if (s && !seen.has(k)) { seen.add(k); merged.push(s); }
       }
       dl.innerHTML = merged
-        .map((v) => `<option value="${v.replace(/"/g, "&quot;")}"></option>`)
+        .map((v) => `<option value="${v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}"></option>`)
         .join("");
     };
     try {
@@ -656,9 +884,15 @@
     } catch (_) {
       renderLocationOptions(SEED_LOCATIONS);
     }
-    panel.querySelector(".close").addEventListener("click", () => { panel.remove(); panel = null; });
+    panel.querySelector(".close").addEventListener("click", closePanel);
     panel.querySelector("#jf-save").addEventListener("click", saveJob);
     panel.querySelector("#jf-autofill").addEventListener("click", tryAutofill);
+    document.addEventListener("mouseup", onPageSelection, true);
+    document.addEventListener("keyup", onPageSelection, true);
+    if (initialSelection) {
+      lastSelectionText = initialSelection;
+      applySelection(initialSelection);
+    }
     positionPanel();
   }
 
@@ -701,7 +935,14 @@
           }
         }
         else if (res.status === 401) status("Token rejected — reconnect.", "err");
-        else status(`Save failed (${res.status})`, "err");
+        else {
+          let detail = "";
+          try {
+            const j = await res.json();
+            detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
+          } catch (_) {}
+          status(`Save failed (${res.status})${detail ? ": " + detail.slice(0, 200) : ""}`, "err");
+        }
       } catch (e) { status(e.message, "err"); }
     });
   }
@@ -721,7 +962,7 @@
         </a>
       </div>
     `;
-    panel.querySelector(".close").addEventListener("click", () => { panel.remove(); panel = null; });
+    panel.querySelector(".close").addEventListener("click", closePanel);
   }
 
   // ---------- Autofill ---------------------------------------------------
@@ -881,4 +1122,49 @@
     setTimeout(() => t.remove(), 20000);
   }
   checkForUpdate();
+
+  // ---------- What's new (once per extension version) --------------------
+  // Shown on the first page the extension runs on after an install or update. Edit the list
+  // when bumping the version in manifest.json.
+  const WHATS_NEW = [
+    "Works in Gmail and Google Drive: open a job email and press the JobForge button.",
+    "Select text on the page to fill a field (title, company, location or description).",
+    "A smaller button: drag it anywhere, or hover and press × to hide it until you refresh.",
+  ];
+  function showWhatsNew() {
+    try {
+      const current = chrome.runtime.getManifest().version;
+      chrome.storage.local.get(["jf_seen_version"], (r) => {
+        if (r.jf_seen_version === current) return;
+        chrome.storage.local.set({ jf_seen_version: current });
+        if (!document.getElementById("jobforge-fab-wrap")) return;
+        const t = document.createElement("div");
+        t.id = "jobforge-whatsnew";
+        Object.assign(t.style, {
+          position: "fixed", top: "16px", right: "16px", zIndex: "2147483647",
+          background: "#0f172a", color: "white", padding: "12px 14px", borderRadius: "10px",
+          boxShadow: "0 10px 30px rgba(15,23,42,.35)", font: "13px system-ui, -apple-system, sans-serif",
+          maxWidth: "320px", display: "flex", flexDirection: "column", gap: "8px",
+        });
+        const title = document.createElement("div");
+        title.style.fontWeight = "600";
+        title.textContent = `What's new in JobForge ${current}`;
+        const list = document.createElement("ul");
+        Object.assign(list.style, { margin: "0", paddingLeft: "18px", fontSize: "12px", opacity: ".9", display: "flex", flexDirection: "column", gap: "4px" });
+        for (const item of WHATS_NEW) {
+          const li = document.createElement("li");
+          li.textContent = item;
+          list.appendChild(li);
+        }
+        const ok = document.createElement("button");
+        ok.type = "button";
+        ok.textContent = "Got it";
+        Object.assign(ok.style, { alignSelf: "flex-end", background: "white", color: "#0f172a", border: "none", padding: "6px 12px", borderRadius: "6px", fontWeight: "600", fontSize: "12px", cursor: "pointer" });
+        ok.addEventListener("click", () => t.remove());
+        t.append(title, list, ok);
+        document.documentElement.appendChild(t);
+      });
+    } catch (_) {}
+  }
+  showWhatsNew();
 })();
