@@ -183,6 +183,59 @@ async def attention(
 
 
 # --------------------------------------------------------------------------- tracker KPIs
+async def _week_counts(db: AsyncSession, workspace_id: uuid.UUID, start: datetime, end: datetime) -> dict:
+    """What happened in [start, end): jobs saved, applied, and moved to interview / offer / rejected.
+
+    Saved and applied come from the lifecycle columns; stage moves come from `job_events`, so a job
+    rejected this week counts even if it was applied months ago, and a card dragged back and forth
+    counts once.
+    """
+    saved, applied = (
+        await db.execute(
+            select(
+                func.count().filter(and_(Job.created_at >= start, Job.created_at < end)),
+                func.count().filter(and_(Job.applied_at >= start, Job.applied_at < end)),
+            ).where(Job.workspace_id == workspace_id)
+        )
+    ).one()
+    moved = {
+        status: int(n)
+        for status, n in (
+            await db.execute(
+                select(JobEvent.to_status, func.count(func.distinct(JobEvent.job_id)))
+                .where(
+                    JobEvent.workspace_id == workspace_id,
+                    JobEvent.kind == "status_changed",
+                    JobEvent.to_status.in_(
+                        [JobStatus.INTERVIEW.value, JobStatus.OFFER.value, JobStatus.REJECTED.value]
+                    ),
+                    JobEvent.occurred_at >= start,
+                    JobEvent.occurred_at < end,
+                )
+                .group_by(JobEvent.to_status)
+            )
+        ).all()
+    }
+    return {
+        "saved": int(saved),
+        "applied": int(applied),
+        "interviews": moved.get(JobStatus.INTERVIEW.value, 0),
+        "offers": moved.get(JobStatus.OFFER.value, 0),
+        "rejected": moved.get(JobStatus.REJECTED.value, 0),
+    }
+
+
+async def week_summary(db: AsyncSession, workspace_id: uuid.UUID, now: datetime, tz_name: str | None) -> dict:
+    """This week (Monday to now, workspace timezone) next to the whole of last week."""
+    start = week_start_utc(now, tz_name)
+    prev_start = start - timedelta(days=7)
+    return {
+        "week_start": start.isoformat(),
+        "this_week": await _week_counts(db, workspace_id, start, now + timedelta(seconds=1)),
+        "last_week": await _week_counts(db, workspace_id, prev_start, start),
+    }
+
+
 async def job_stats(db: AsyncSession, workspace_id: uuid.UUID, now: datetime, tz_name: str | None) -> dict:
     by_status = {s.value: 0 for s in JobStatus}
     for status, n in (
@@ -223,6 +276,7 @@ async def job_stats(db: AsyncSession, workspace_id: uuid.UUID, now: datetime, tz
         "replied_30d": replied_30d,
         "reply_rate_30d": round(replied_30d / applied_30d, 3) if applied_30d else None,
         "follow_ups_due": int(due),
+        "week": await week_summary(db, workspace_id, now, tz_name),
     }
 
 

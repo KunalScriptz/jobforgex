@@ -1,7 +1,10 @@
 import { useState, useMemo, useEffect } from "react";
 import { resolveCompanyDomain, companyInitials } from "@/lib/company";
 
-/** Company logo with graceful fallbacks: Google favicon → DuckDuckGo favicon → initials chip. */
+/** Company logo with graceful fallbacks: Google favicon → initials chip.
+ *  DuckDuckGo is tried only when Google can't be reached at all: both services answer an unknown
+ *  domain with a placeholder image (a 404 the browser still draws), and only Google's can be told
+ *  apart (a 16px globe, while real icons come back larger at sz=64). */
 export function CompanyLogo({
   company,
   domain,
@@ -55,10 +58,12 @@ export function CompanyLogo({
       referrerPolicy="no-referrer"
       onError={() => setStage((s) => (s + 1) as 0 | 1 | 2)}
       onLoad={(e) => {
-        // Broken images that return 200 with zero dimensions never fire onError
-        if (e.currentTarget.naturalWidth === 0 || e.currentTarget.naturalHeight === 0) {
-          setStage((s) => (s + 1) as 0 | 1 | 2);
-        }
+        const w = e.currentTarget.naturalWidth;
+        const h = e.currentTarget.naturalHeight;
+        // Broken images that return 200 with zero dimensions never fire onError.
+        if (w === 0 || h === 0) { setStage((s) => (s + 1) as 0 | 1 | 2); return; }
+        // Google's "no favicon for this domain" globe: show initials, not a gray globe.
+        if (stage === 0 && w <= 16 && h <= 16) setStage(2);
       }}
       className={`shrink-0 rounded-md bg-white object-contain p-0.5 ring-1 ring-border ${className}`}
       style={{ width: px, height: px }}

@@ -285,6 +285,38 @@ async def test_stats_count_by_status_and_reply_rate(client, pair):
     assert s["reply_rate_30d"] == 0.75
     assert set(s["by_status"]) == {"wishlist", "applied", "acknowledged", "screening", "interview", "offer", "negotiating", "rejected"}
 
+    week = s["week"]["this_week"]
+    assert week == {"saved": 5, "applied": 4, "interviews": 1, "offers": 1, "rejected": 1}
+    assert s["week"]["last_week"] == {"saved": 0, "applied": 0, "interviews": 0, "offers": 0, "rejected": 0}
+
+
+@pytest.mark.asyncio
+async def test_week_summary_counts_moves_once_and_splits_weeks(client, pair, migrated_db):
+    a, b = pair
+    old = await add_job(client, a, title="old")
+    new = await add_job(client, a, title="new")
+    await move(client, a, old["id"], "applied")
+    await move(client, a, new["id"], "applied")
+    # Dragged to rejected, back, and to rejected again: one rejection.
+    await move(client, a, new["id"], "rejected")
+    await move(client, a, new["id"], "applied")
+    await move(client, a, new["id"], "rejected")
+    await add_job(client, b, title="other tenant", status="applied")
+
+    # Push the first job (and its events) back into last week.
+    engine = create_engine(migrated_db)
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE jobs SET created_at = created_at - interval '7 days', applied_at = applied_at - interval '7 days' WHERE id = :id"),
+            {"id": old["id"]},
+        )
+        conn.execute(text("UPDATE job_events SET occurred_at = occurred_at - interval '7 days' WHERE job_id = :id"), {"id": old["id"]})
+    engine.dispose()
+
+    w = (await client.get("/api/v1/jobs/stats", headers=a.headers)).json()["week"]
+    assert w["this_week"]["applied"] == 1 and w["this_week"]["rejected"] == 1 and w["this_week"]["saved"] == 1
+    assert w["last_week"]["applied"] == 1 and w["last_week"]["saved"] == 1 and w["last_week"]["rejected"] == 0
+
 
 # --------------------------------------------------------------------------- overview
 @pytest.mark.asyncio

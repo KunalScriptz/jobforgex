@@ -28,11 +28,12 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogT
 import { CompanyAutocomplete } from "@/components/company-autocomplete";
 import { JobDetailDialog } from "@/components/job-detail-dialog";
 import { CompanyLogo } from "@/components/company-logo";
-import { hostnameFromUrl } from "@/lib/company";
+import { companyFromUrl, hostnameFromUrl } from "@/lib/company";
 import { formatDate } from "@/lib/format";
 import { PageTitle } from "@/components/page-title";
 import { OnboardingGuide } from "@/components/onboarding-guide";
 import { ProfileNudge } from "@/components/profile-nudge";
+import { WeekStats } from "@/components/week-stats";
 
 type Status = "wishlist" | "applied" | "interview" | "offer" | "rejected";
 
@@ -291,6 +292,8 @@ export default function JobsPage() {
           {selectMode ? "Tap cards to select · bulk-move below" : "Drag cards or use Select to bulk-move"}
         </span>
       </div>
+
+      <WeekStats />
 
       {selectMode && selected.size > 0 && (
         <div className="mb-3 flex items-center gap-3 rounded-lg border border-primary/40 bg-primary/5 px-3 py-2 text-sm">
@@ -661,7 +664,7 @@ function JobFormDialog({
             <CompanyAutocomplete
               value={form.company}
               onChange={(v) => setForm({ ...form, company: v })}
-              onPick={(s) => setForm({ ...form, company: s.name, url: form.url || `https://${s.domain}`, company_domain: s.domain })}
+              onPick={(s) => setForm({ ...form, company: s.name, url: form.url || s.url || (s.domain ? `https://${s.domain}` : ""), company_domain: s.domain || form.company_domain })}
               placeholder="Start typing…"
               required
             />
@@ -682,7 +685,15 @@ function JobFormDialog({
             </div>
             <div><Label>Date applied</Label><Input type="date" value={form.date_applied} onChange={(e) => setForm({ ...form, date_applied: e.target.value })} /></div>
           </div>
-          <div><Label>Job URL</Label><Input value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} /></div>
+          <div><Label>Job URL</Label><Input
+            value={form.url}
+            onChange={(e) => setForm({ ...form, url: e.target.value })}
+            onBlur={() => {
+              // Company still empty? Take it from the link (careers page, ATS board or company site).
+              const c = !form.company.trim() ? companyFromUrl(form.url) : null;
+              if (c) setForm({ ...form, company: c.name, company_domain: c.domain || form.company_domain });
+            }}
+          /></div>
           <div><Label>Location</Label><Input placeholder="e.g. Remote · Bengaluru, IN" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></div>
           <div><Label>Description {mode === "create" ? "*" : ""}</Label><Textarea required={mode === "create"} rows={4} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
           <div><Label>Notes</Label><Textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>

@@ -79,4 +79,27 @@ export const jobsApi = {
 
   deleteArtifact: (artifactId: string) =>
     apiClient.delete(`/api/v1/jobs/artifacts/${artifactId}`).then((r) => r.data),
+
+  getStats: () => apiClient.get<JobStats>("/api/v1/jobs/stats").then((r) => r.data),
 };
+
+export interface WeekCounts {
+  saved: number;
+  applied: number;
+  interviews: number;
+  offers: number;
+  rejected: number;
+}
+
+export interface JobStats {
+  total: number;
+  by_status: Record<string, number>;
+  active: number;
+  interviewing: number;
+  offers: number;
+  applied_30d: number;
+  replied_30d: number;
+  reply_rate_30d: number | null;
+  follow_ups_due: number;
+  week: { week_start: string; this_week: WeekCounts; last_week: WeekCounts };
+}
