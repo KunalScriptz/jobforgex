@@ -75,7 +75,8 @@ def test_oauth_state_is_signed_and_single_purpose():
 
     assert gmail_api.read_state(create_access_token("u1", "a@b.test", "user")) is None  # a login token isn't a state
     url = gmail_api.consent_url(state)
-    assert "gmail.readonly" in url and "access_type=offline" in url and "prompt=consent" in url
+    assert "gmail.readonly" in url and "access_type=offline" in url and "prompt=select_account+consent" in url
+    assert "login_hint" not in url  # a hint would skip the account picker
 
 
 # --------------------------------------------------------------------------- matching + reply

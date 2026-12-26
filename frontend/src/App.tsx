@@ -20,6 +20,7 @@ import AdminPage from "@/pages/admin";
 import DiscoveryPage from "@/pages/discovery";
 import GmailPage from "@/pages/gmail";
 import { Snowfall } from "@/components/snowfall";
+import { HolidayMusic } from "@/components/holiday-music";
 import { AdminRoute } from "@/components/admin-route";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -74,6 +75,7 @@ export default function App() {
       </Routes>
       <Toaster position="top-right" />
       <Snowfall />
+      <HolidayMusic />
     </TourProvider>
   );
 }

@@ -11,6 +11,7 @@ import { useWorkspace } from "@/hooks/use-workspace";
 import { useTour } from "@/components/tour";
 import { WhatsNewPopup } from "@/components/whats-new-popup";
 import { SnowToggle } from "@/components/snowfall";
+import { HolidayMusicToggle } from "@/components/holiday-music";
 import { useIsAdmin } from "@/hooks/use-admin";
 import { useFeatures } from "@/hooks/use-features";
 import { usersApi } from "@/api/users";
@@ -92,6 +93,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="mt-2 flex flex-col gap-1.5">
             <ThemeToggle />
             <SnowToggle />
+            <HolidayMusicToggle />
             <button onClick={tour.start} className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground">
               <Map className="h-3.5 w-3.5" /> Tour
             </button>

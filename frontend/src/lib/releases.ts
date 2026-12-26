@@ -177,5 +177,31 @@ const DEC_24_5: Release = {
   ],
 };
 
-export const RELEASES: Release[] = [DEC_24_5, DEC_24_4, DEC_24_3, DEC_24_2, DEC_24];
+const DEC_26: Release = {
+  id: "2026-12-26",
+  date: "Dec 26",
+  month: "December 2026",
+  items: [
+    {
+      type: "feature",
+      title: "Christmas music and settling snow",
+      description:
+        "Turn on Christmas music from the sidebar (it's off until you do). The snow now piles up along the bottom of the page: move your mouse through it to melt it.",
+    },
+    {
+      type: "improvement",
+      title: "Choose which Gmail to connect",
+      description:
+        "Connecting Gmail now always asks which Google account to watch, so it can be a different one from your JobForge login.",
+    },
+    {
+      type: "fix",
+      title: "Resumes no longer fail on special characters",
+      description:
+        "Invisible spaces, special hyphens and similar characters in a generated resume or cover letter no longer stop the PDF from being created.",
+    },
+  ],
+};
+
+export const RELEASES: Release[] = [DEC_26, DEC_24_5, DEC_24_4, DEC_24_3, DEC_24_2, DEC_24];
 export const LATEST_RELEASE = RELEASES[0];

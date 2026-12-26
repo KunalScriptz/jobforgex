@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.services import ai_schemas, llm
+from app.services.latex_text import pdflatex_safe
 from app.services.storage import upload_pdf
 
 logger = logging.getLogger(__name__)
@@ -211,7 +212,7 @@ async def compile_latex(source: str) -> tuple[bool, bytes | str]:
             res = await client.post(
                 f"{url}/compile",
                 headers=headers,
-                json={"source": source},
+                json={"source": pdflatex_safe(source)},
             )
             if res.status_code == 200:
                 return True, res.content

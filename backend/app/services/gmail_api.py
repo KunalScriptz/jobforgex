@@ -93,19 +93,19 @@ def read_state(state: str) -> tuple[str, str] | None:
     return str(data["sub"]), str(data["ws"])
 
 
-def consent_url(state: str, login_hint: str | None = None) -> str:
+def consent_url(state: str) -> str:
     params = {
         "client_id": settings.GOOGLE_CLIENT_ID,
         "redirect_uri": redirect_uri(),
         "response_type": "code",
         "scope": GMAIL_SCOPE,
         "access_type": "offline",  # we need a refresh token for background syncs
-        "prompt": "consent",  # ...and Google only re-issues one on a fresh consent
+        # select_account: the mailbox to watch need not be the JobForge login, so always ask.
+        # consent: Google only re-issues a refresh token on a fresh consent.
+        "prompt": "select_account consent",
         "include_granted_scopes": "true",
         "state": state,
     }
-    if login_hint:
-        params["login_hint"] = login_hint
     return f"{AUTH_URL}?{urlencode(params)}"
 
 

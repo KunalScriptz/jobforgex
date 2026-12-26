@@ -64,7 +64,7 @@ async def connect(
     if not gmail_api.configured():
         raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="Google sign-in is not configured")
     state = gmail_api.make_state(user["user_id"], str(ws_id))
-    return {"url": gmail_api.consent_url(state, login_hint=user.get("email"))}
+    return {"url": gmail_api.consent_url(state)}
 
 
 @router.get("/callback")

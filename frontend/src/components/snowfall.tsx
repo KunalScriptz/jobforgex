@@ -32,10 +32,23 @@ export function useSnow(): [boolean, (on: boolean) => void] {
   return [on, set];
 }
 
+// The snowbank along the bottom edge: one height per CELL pixels of width.
+const CELL = 4;
+const BANK_MAX = 46;
+const LANDING_WIDTH = 6; // cells either side of where a flake lands
+const LANDING_HEIGHT = 1.6;
+const MELT_RADIUS = 70;
+
+/** Uneven ceiling, so a full bank looks like drifts instead of a flat bar. */
+function bankLimit(i: number): number {
+  return BANK_MAX * (0.72 + 0.18 * Math.sin(i * 0.045) + 0.1 * Math.sin(i * 0.013 + 2));
+}
+
 type Flake = { x: number; y: number; r: number; vy: number; drift: number; phase: number; alpha: number };
 
 /** Gentle seasonal snowfall over the whole page. A canvas behind nothing (pointer-events: none),
- *  paused when the tab is hidden, fewer flakes on small screens. */
+ *  paused when the tab is hidden, fewer flakes on small screens. Flakes pile up along the bottom;
+ *  moving the pointer through the pile melts it, so it never hides a button for good. */
 export function Snowfall() {
   const [on] = useSnow();
   const ref = useRef<HTMLCanvasElement>(null);
@@ -48,6 +61,39 @@ export function Snowfall() {
     let w = 0, h = 0, raf = 0, last = performance.now();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     let flakes: Flake[] = [];
+    let bank = new Float32Array(0);
+    const land = (x: number, r: number) => {
+      const c = Math.round(x / CELL);
+      for (let i = Math.max(0, c - LANDING_WIDTH); i <= Math.min(bank.length - 1, c + LANDING_WIDTH); i++) {
+        const falloff = Math.cos(((i - c) / (LANDING_WIDTH + 1)) * (Math.PI / 2));
+        bank[i] += LANDING_HEIGHT * r * falloff * Math.max(0, 1 - bank[i] / bankLimit(i));
+      }
+    };
+    const settle = () => {
+      for (let i = 1; i < bank.length - 1; i++) bank[i] += (bank[i - 1] + bank[i + 1] - 2 * bank[i]) * 0.02;
+    };
+    const drawBank = (isDark: boolean) => {
+      if (bank.length < 2) return;
+      ctx.beginPath();
+      ctx.moveTo(0, h - bank[0]);
+      for (let i = 1; i < bank.length; i++) ctx.lineTo(i * CELL, h - bank[i]);
+      ctx.strokeStyle = isDark ? "#ffffff" : "#a9bbd1";
+      ctx.lineWidth = 1.5;
+      ctx.globalAlpha = 0.9;
+      ctx.stroke();
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fillStyle = isDark ? "#dbe6f3" : "#eaf1f9";
+      ctx.fill();
+    };
+    const melt = (e: PointerEvent) => {
+      if (e.clientY < h - BANK_MAX - 30) return;
+      const c = e.clientX / CELL, reach = MELT_RADIUS / CELL;
+      for (let i = Math.max(0, Math.ceil(c - reach)); i <= Math.min(bank.length - 1, c + reach); i++) {
+        bank[i] *= 1 - 0.35 * (1 - Math.abs(i - c) / reach);
+      }
+    };
     const make = (top = false): Flake => ({
       x: Math.random() * w,
       y: top ? -10 : Math.random() * h,
@@ -62,6 +108,9 @@ export function Snowfall() {
       canvas.width = w * dpr; canvas.height = h * dpr;
       canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const grown = new Float32Array(Math.ceil(w / CELL) + 1);
+      grown.set(bank.subarray(0, grown.length));
+      bank = grown;
       const target = Math.round(Math.min(110, (w * h) / 14000));
       while (flakes.length < target) flakes.push(make());
       flakes = flakes.slice(0, target);
@@ -71,19 +120,26 @@ export function Snowfall() {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = dark() ? "#ffffff" : "#94a3b8";
+      const isDark = dark();
+      settle();
+      ctx.fillStyle = isDark ? "#ffffff" : "#94a3b8";
       for (const f of flakes) {
         f.phase += dt;
         f.y += f.vy * dt;
         f.x += Math.sin(f.phase) * f.drift * dt;
-        if (f.y > h + 5) Object.assign(f, make(true));
         if (f.x < -5) f.x = w + 5;
         else if (f.x > w + 5) f.x = -5;
+        const cell = Math.min(bank.length - 1, Math.max(0, Math.round(f.x / CELL)));
+        if (f.y > h - bank[cell]) {
+          land(f.x, f.r);
+          Object.assign(f, make(true));
+        }
         ctx.globalAlpha = f.alpha;
         ctx.beginPath();
         ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
         ctx.fill();
       }
+      drawBank(isDark);
       ctx.globalAlpha = 1;
       raf = requestAnimationFrame(frame);
     };
@@ -94,10 +150,12 @@ export function Snowfall() {
     resize();
     raf = requestAnimationFrame(frame);
     window.addEventListener("resize", resize);
+    window.addEventListener("pointermove", melt, { passive: true });
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
+      window.removeEventListener("pointermove", melt);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [on]);
