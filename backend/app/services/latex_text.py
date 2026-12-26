@@ -5,6 +5,7 @@ no-break spaces or U+2011 non-breaking hyphens. pdflatex aborts on any character
 definition for, so one invisible space loses the whole resume.
 """
 
+import re
 import unicodedata
 
 _REPLACEMENTS = {
@@ -56,3 +57,73 @@ def pdflatex_safe(source: str) -> str:
             else:
                 out.append(ch)
     return "".join(out)
+
+
+# --------------------------------------------------------------------------- escaping repair
+_BEGIN_DOC = r"\begin{document}"
+_ALIGN_ENV = r"(?:tabular[*xy]?|array|align\*?|matrix|longtable)"
+_ESCAPED_OR_BRACE = re.compile(r"\\.|[{}]")
+
+
+def _brace_balance(text: str) -> int:
+    return sum({"{": 1, "}": -1}.get(t, 0) for t in _ESCAPED_OR_BRACE.findall(text))
+
+
+def _escape_percent(line: str) -> str:
+    """Escape a % that is text, not a comment: "40%", or one that hides a brace its line needs."""
+    line = re.sub(r"(?<=\d)%", r"\\%", line)
+    out, rest = "", line
+    while m := re.search(r"(?<!\\)%", rest):
+        before, after = out + rest[: m.start()], rest[m.end():]
+        if not (_brace_balance(before) > 0 and _brace_balance(after) < 0):
+            break
+        out, rest = before + r"\%", after
+    return out + rest
+
+
+def _escape_dollar(line: str) -> str:
+    """Escape a $ that is money. A real $...$ pair hugs its content; "$2M to $5M" does not."""
+    if "$$" in line:
+        return line
+    out, i = [], 0
+    while i < len(line):
+        ch = line[i]
+        if ch == "\\":
+            out.append(line[i:i + 2])
+            i += 2
+        elif ch != "$":
+            out.append(ch)
+            i += 1
+        else:
+            money = line[i + 1:i + 2].isdigit()
+            m = re.compile(r"\$(?=\S)(?:\\.|[^$\\])*?(?<=\S)\$" + (r"(?!\d)" if money else "")).match(line, i)
+            if m and _brace_balance(m.group()) == 0:
+                out.append(m.group())
+                i = m.end()
+            else:
+                out.append(r"\$")
+                i += 1
+    return "".join(out)
+
+
+def escape_stray_specials(source: str) -> str:
+    """Repair the usual slips in AI-written LaTeX: %, $, & and # left unescaped in body text.
+
+    "cut costs by 40%}" is the nasty one: the % comments out the closing brace, so brace counts look
+    fine while pdflatex runs off the end of the file. The preamble is never touched."""
+    start = source.find(_BEGIN_DOC)
+    if start < 0:
+        return source
+    start += len(_BEGIN_DOC)
+    lines, depth = [], 0
+    for line in source[start:].split("\n"):
+        if not line.lstrip().startswith("%"):
+            line = _escape_dollar(_escape_percent(line))
+            opened = len(re.findall(r"\\begin\{" + _ALIGN_ENV + r"\}", line))
+            if depth == 0 and not opened:
+                line = re.sub(r"(?<!\\)&", r"\\&", line)
+            depth = max(0, depth + opened - len(re.findall(r"\\end\{" + _ALIGN_ENV + r"\}", line)))
+            if not re.search(r"\\(?:re)?newcommand|\\def\b|\\href|\\url", line):
+                line = re.sub(r"(?<!\\)#", r"\\#", line)
+        lines.append(line)
+    return source[:start] + "\n".join(lines)

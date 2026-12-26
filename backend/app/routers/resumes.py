@@ -23,6 +23,7 @@ from app.schemas.resume import (
 from app.services import resumes as resumes_service
 from app.services import workspace as workspace_service
 from app.services import ai as ai_service
+from app.services import latex_repair
 from app.services import storage as storage_service
 from app.services import jobs as jobs_service
 
@@ -198,11 +199,14 @@ async def compile_artifact(
     if not artifact.latex_source or len(artifact.latex_source) < 10:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No LaTeX source to compile")
 
-    ok, result = await ai_service.compile_latex(artifact.latex_source)
+    ok, result, source = await latex_repair.compile_or_repair(
+        db, artifact.latex_source, workspace_id=ws_id, user=user, job_id=artifact.job_id,
+    )
     if not ok:
         await jobs_service.update_artifact_pdf_path(db, artifact.id, "", str(result))
         return CompileResult(ok=False, error=str(result))
 
+    artifact.latex_source = source  # keep the .tex in step with the PDF when it was repaired
     path = await storage_service.upload_pdf(result, str(ws_id), str(artifact.id))
     await jobs_service.update_artifact_pdf_path(db, artifact.id, path)
     return CompileResult(ok=True, storage_path=path)

@@ -1,13 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { jobsApi, Job, JobStatus, JobDetail } from "@/api/jobs";
 
-export function useJobs(params?: { board_id?: string; search?: string; status?: string }) {
+/** `paused` stops the background poll, e.g. while a card is being dragged. */
+export function useJobs(params?: { board_id?: string; search?: string; status?: string }, paused = false) {
   return useQuery<Job[]>({
     queryKey: ["jobs", params],
     queryFn: () => jobsApi.listJobs(params),
     staleTime: 30 * 1000,
     // Poll so jobs saved from the Chrome extension appear without a manual refresh.
-    refetchInterval: 15 * 1000,
+    refetchInterval: paused ? false : 15 * 1000,
   });
 }
 

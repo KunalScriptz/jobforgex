@@ -25,7 +25,7 @@ FORMATTING_RULES = (
     '(e.g. "state-of-the-art", "co-founder", "e-commerce").'
 )
 
-LATEX_OUTPUT_PROMPTS = {"tailor_resume", "generate_cover_letter", "pdf_to_latex", "rewrite_experience"}
+LATEX_OUTPUT_PROMPTS = {"tailor_resume", "generate_cover_letter", "pdf_to_latex", "rewrite_experience", "fix_latex"}
 
 
 PROMPTS_PATHS = [

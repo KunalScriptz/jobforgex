@@ -186,7 +186,7 @@ const DEC_26: Release = {
       type: "feature",
       title: "Christmas music and settling snow",
       description:
-        "Turn on Christmas music from the sidebar (it's off until you do). The snow now piles up along the bottom of the page: move your mouse through it to melt it.",
+        "Christmas music, with a switch in the sidebar. The snow now piles up along the bottom of the page: move your mouse through it to melt it.",
     },
     {
       type: "improvement",
@@ -203,5 +203,31 @@ const DEC_26: Release = {
   ],
 };
 
-export const RELEASES: Release[] = [DEC_26, DEC_24_5, DEC_24_4, DEC_24_3, DEC_24_2, DEC_24];
+const DEC_26_2: Release = {
+  id: "2026-12-26.2",
+  date: "Dec 26",
+  month: "December 2026",
+  items: [
+    {
+      type: "feature",
+      title: "A Christmas job board",
+      description:
+        "Every job card wears a Santa hat, and Christmas music plays while you work, until January 2. Prefer quiet? Click Stop the music in the sidebar and it stays off.",
+    },
+    {
+      type: "improvement",
+      title: "Smoother drag and drop",
+      description:
+        "Moving cards between columns is much faster on big boards. A card dropped on a column's empty space now lands at the top, where you can see it.",
+    },
+    {
+      type: "fix",
+      title: "Resumes repair themselves",
+      description:
+        "If a generated resume or cover letter has a LaTeX mistake, such as an unescaped % or $, JobForge now fixes it when creating the PDF. Click Compile PDF on any that failed before.",
+    },
+  ],
+};
+
+export const RELEASES: Release[] = [DEC_26_2, DEC_26, DEC_24_5, DEC_24_4, DEC_24_3, DEC_24_2, DEC_24];
 export const LATEST_RELEASE = RELEASES[0];

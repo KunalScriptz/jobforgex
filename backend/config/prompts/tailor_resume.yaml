@@ -27,6 +27,7 @@ user_template: |
      - In the Professional Summary, adapt the candidate's self-descriptor to align with the JD's target role. For example, if the base resume says "AI Engineer" and the JD is for a "Machine Learning Engineer" or "Data Scientist", rewrite the Summary to use the JD's terminology — e.g., "Machine Learning Engineer with X years of experience..."
      - This applies ONLY to the Summary section. NEVER change the actual job titles in the Experience section — the person's verified employment titles at each company must remain exactly as written in the base resume.
   5. Return the COMPLETE LaTeX document starting with \documentclass and ending with \end{document}. No markdown, no commentary.
+     Escape LaTeX special characters in text: write 40\%, \$2M, R\&D, C\#. An unescaped % hides the rest of its line, including the closing brace.
   6. PUNCTUATION RULE: NEVER use double or triple hyphens (--, ---) or dash characters (—, –) as punctuation in any content you write or rewrite, especially work-experience bullets. Use commas, parentheses, or sentence breaks instead. A single hyphen is allowed ONLY inside compound sub-words (e.g. "cross-platform", "end-to-end", "e-commerce").
   7. ATS FORMATTING (CRITICAL FOR PARSING):
      - Use only standard LaTeX: \textbf{}, \textit{}, \emph{} — no custom color commands or decorative macros in body text (Skills, Experience, Education sections).

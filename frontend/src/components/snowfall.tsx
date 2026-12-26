@@ -70,7 +70,7 @@ export function Snowfall() {
       }
     };
     const settle = () => {
-      for (let i = 1; i < bank.length - 1; i++) bank[i] += (bank[i - 1] + bank[i + 1] - 2 * bank[i]) * 0.02;
+      for (let i = 1; i < bank.length - 1; i++) bank[i] += (bank[i - 1] + bank[i + 1] - 2 * bank[i]) * 0.04;
     };
     const drawBank = (isDark: boolean) => {
       if (bank.length < 2) return;
@@ -117,6 +117,8 @@ export function Snowfall() {
     };
     const dark = () => document.documentElement.classList.contains("dark");
     const frame = (now: number) => {
+      raf = requestAnimationFrame(frame);
+      if (now - last < 30) return; // ~30 fps is plenty for snow and leaves room for the page itself
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       ctx.clearRect(0, 0, w, h);
@@ -141,7 +143,6 @@ export function Snowfall() {
       }
       drawBank(isDark);
       ctx.globalAlpha = 1;
-      raf = requestAnimationFrame(frame);
     };
     const onVisibility = () => {
       cancelAnimationFrame(raf);

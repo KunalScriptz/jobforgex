@@ -1,5 +1,5 @@
 import { useQueryClient, useMutation, useQuery } from "@tanstack/react-query";
-import { createContext, useContext, useState, useMemo } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, useMemo } from "react";
 import { toast } from "sonner";
 import {
   DndContext,
@@ -28,6 +28,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogT
 import { CompanyAutocomplete } from "@/components/company-autocomplete";
 import { JobDetailDialog } from "@/components/job-detail-dialog";
 import { CompanyLogo } from "@/components/company-logo";
+import { SantaHat } from "@/components/santa-hat";
 import { companyFromUrl, hostnameFromUrl } from "@/lib/company";
 import { formatDate } from "@/lib/format";
 import { PageTitle } from "@/components/page-title";
@@ -60,6 +61,8 @@ function columnOf(status: string | undefined): Status {
   if (status && SUB_STAGES[status]) return SUB_STAGES[status].column;
   return COLUMNS.some((c) => c.id === status) ? (status as Status) : "wishlist";
 }
+
+type SortMode = "manual" | "newest" | "oldest" | "az" | "za";
 
 type FollowUpAction = "draft" | "snooze3" | "snooze7" | "done";
 // Lets every card reach the page's follow-up handler without threading it through Column/SortableCard.
@@ -97,14 +100,16 @@ export default function JobsPage() {
     },
     onError: (e: any) => toast.error(String(e?.message ?? e).slice(0, 200)),
   });
-  function onFollowUpAction(job: any, action: FollowUpAction) {
+  // Handlers passed to the board are stable (useCallback) so memoised columns and cards skip re-rendering.
+  const setFollowUp = followUp.mutate;
+  const onFollowUpAction = useCallback((job: any, action: FollowUpAction) => {
     if (action === "draft") {
       setOpenTool(job.status === "interview" ? "follow_up_interview" : "follow_up_app");
       setOpenId(job.id);
-    } else if (action === "snooze3") followUp.mutate({ id: job.id, date: daysFromToday(3) });
-    else if (action === "snooze7") followUp.mutate({ id: job.id, date: daysFromToday(7) });
-    else followUp.mutate({ id: job.id, date: null });
-  }
+    } else if (action === "snooze3") setFollowUp({ id: job.id, date: daysFromToday(3) });
+    else if (action === "snooze7") setFollowUp({ id: job.id, date: daysFromToday(7) });
+    else setFollowUp({ id: job.id, date: null });
+  }, [setFollowUp]);
 
   async function handleExport() {
     setExporting(true);
@@ -127,18 +132,19 @@ export default function JobsPage() {
   }
 
   // Per-column sort mode (persisted). "manual" keeps drag order; others override.
-  type SortMode = "manual" | "newest" | "oldest" | "az" | "za";
   const SORT_KEY = "jobforgex:columnSort:v1";
   const [sortMap, setSortMap] = useState<Record<Status, SortMode>>(() => {
     const def: Record<Status, SortMode> = { wishlist: "manual", applied: "manual", interview: "manual", offer: "manual", rejected: "manual" };
     if (typeof window === "undefined") return def;
     try { return { ...def, ...(JSON.parse(localStorage.getItem(SORT_KEY) || "") || {}) }; } catch { return def; }
   });
-  function setColumnSort(status: Status, mode: SortMode) {
-    const next = { ...sortMap, [status]: mode };
-    setSortMap(next);
-    try { localStorage.setItem(SORT_KEY, JSON.stringify(next)); } catch {}
-  }
+  const setColumnSort = useCallback((status: Status, mode: SortMode) => {
+    setSortMap((prev) => {
+      const next = { ...prev, [status]: mode };
+      try { localStorage.setItem(SORT_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, []);
 
   // Per-column order override, persisted per workspace/browser.
   const ORDER_KEY = "jobforgex:columnOrder:v1";
@@ -156,7 +162,7 @@ export default function JobsPage() {
   }
 
   const { data: boards = [] } = useBoards();
-  const { data: allJobs = [] } = useJobs();
+  const { data: allJobs = [] } = useJobs(undefined, activeId !== null);
 
   const filtered = useMemo(() => {
     return allJobs.filter((j: any) => {
@@ -215,8 +221,14 @@ export default function JobsPage() {
     onError: (_e, _v, ctx) => {
       if (ctx?.prev) qc.setQueryData(["jobs", undefined], ctx.prev);
       toast.error("Failed to move card");
+      qc.invalidateQueries({ queryKey: ["jobs"] });
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
+    // The card has already moved on screen, so don't download every job again: the regular poll picks
+    // up the dates the server stamped.
+    onSuccess: (_r, { id }) => {
+      qc.invalidateQueries({ queryKey: ["jobs", "stats"] });
+      qc.invalidateQueries({ queryKey: ["jobs", id] });
+    },
   });
 
   const bulkMove = useMutation({
@@ -252,13 +264,17 @@ export default function JobsPage() {
     });
   }
 
-  function toggleSelect(id: string) {
+  const toggleSelect = useCallback((id: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
-  }
+  }, []);
+  const deleteJob = useCallback(async (id: string) => {
+    await jobsApi.deleteJob(id);
+    qc.invalidateQueries({ queryKey: ["jobs"] });
+  }, [qc]);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const activeJob = activeId ? filtered.find((j: any) => j.id === activeId) : null;
@@ -271,14 +287,14 @@ export default function JobsPage() {
     const activeJob = filtered.find((j: any) => j.id === activeIdStr);
     if (!activeJob) return;
 
-    // Dropped directly on a column droppable → move to that column (append to end).
+    // Dropped directly on a column droppable → move to the top of that column, where it stays in view.
     const columnIds = COLUMNS.map((c) => c.id) as string[];
     if (columnIds.includes(overId)) {
       const targetStatus = overId as Status;
       const next = { ...orderMap };
       // Remove from any column it was in.
       (Object.keys(next) as Status[]).forEach((s) => { next[s] = (next[s] ?? []).filter((x) => x !== activeIdStr); });
-      next[targetStatus] = [...(next[targetStatus] ?? []), activeIdStr];
+      next[targetStatus] = [activeIdStr, ...byStatus[targetStatus].map((j: any) => j.id).filter((x: string) => x !== activeIdStr)];
       persistOrder(next);
       if (columnOf(activeJob.status) !== targetStatus) move.mutate({ id: activeIdStr, status: targetStatus });
       return;
@@ -444,16 +460,13 @@ export default function JobsPage() {
               col={col}
               jobs={byStatus[col.id]}
               sortMode={sortMap[col.id] ?? "manual"}
-              onSortChange={(m) => setColumnSort(col.id, m)}
+              onSortChange={setColumnSort}
               selectMode={selectMode}
               selected={selected}
               onToggleSelect={toggleSelect}
-              onOpen={(id) => setOpenId(id)}
-              onEdit={(job) => setEditJob(job)}
-              onDelete={async (id) => {
-                await jobsApi.deleteJob(id);
-                qc.invalidateQueries({ queryKey: ["jobs"] });
-              }}
+              onOpen={setOpenId}
+              onEdit={setEditJob}
+              onDelete={deleteJob}
             />
           ))}
         </div>
@@ -480,7 +493,10 @@ export default function JobsPage() {
   );
 }
 
-function Column({
+// Cards drawn per column at first; more are added as the end of the column scrolls near.
+const CARDS_PER_STEP = 40;
+
+const Column = memo(function Column({
   col,
   jobs,
   sortMode,
@@ -494,8 +510,8 @@ function Column({
 }: {
   col: { id: Status; label: string; icon: any; accent: string };
   jobs: any[];
-  sortMode: "manual" | "newest" | "oldest" | "az" | "za";
-  onSortChange: (m: "manual" | "newest" | "oldest" | "az" | "za") => void;
+  sortMode: SortMode;
+  onSortChange: (status: Status, mode: SortMode) => void;
   selectMode: boolean;
   selected: Set<string>;
   onToggleSelect: (id: string) => void;
@@ -505,6 +521,21 @@ function Column({
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: col.id });
   const Icon = col.icon;
+  const [limit, setLimit] = useState(CARDS_PER_STEP);
+  const shown = useMemo(() => jobs.slice(0, limit), [jobs, limit]);
+  const shownIds = useMemo(() => shown.map((j) => j.id), [shown]);
+  const hidden = jobs.length - shown.length;
+  const moreRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const el = moreRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => { if (entries.some((e) => e.isIntersecting)) setLimit((n) => n + CARDS_PER_STEP); },
+      { rootMargin: "400px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [limit, hidden > 0]);
   return (
     <div
       ref={setNodeRef}
@@ -518,7 +549,7 @@ function Column({
           <span className="text-xs font-bold uppercase tracking-wider">{col.label}</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <Select value={sortMode} onValueChange={(v) => onSortChange(v as any)}>
+          <Select value={sortMode} onValueChange={(v) => onSortChange(col.id, v as SortMode)}>
             <SelectTrigger className="h-6 w-[110px] px-1.5 text-[10px]" aria-label="Sort column">
               <SelectValue />
             </SelectTrigger>
@@ -534,8 +565,8 @@ function Column({
         </div>
       </div>
       <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-2">
-        <SortableContext items={jobs.map((j) => j.id)} strategy={verticalListSortingStrategy}>
-          {jobs.map((j) => (
+        <SortableContext items={shownIds} strategy={verticalListSortingStrategy}>
+          {shown.map((j) => (
             <SortableCard
               key={j.id}
               job={j}
@@ -548,6 +579,16 @@ function Column({
             />
           ))}
         </SortableContext>
+        {hidden > 0 && (
+          <button
+            ref={moreRef}
+            type="button"
+            onClick={() => setLimit((n) => n + CARDS_PER_STEP)}
+            className="rounded-md py-2 text-center text-xs text-muted-foreground hover:text-foreground"
+          >
+            Show more ({hidden})
+          </button>
+        )}
         {jobs.length === 0 && (
           <div className="rounded-md border border-dashed py-6 text-center text-xs text-muted-foreground">
             Drop here
@@ -556,9 +597,9 @@ function Column({
       </div>
     </div>
   );
-}
+});
 
-function SortableCard({
+const SortableCard = memo(function SortableCard({
   job, selectMode, selected, onToggleSelect, onOpen, onEdit, onDelete,
 }: {
   job: any;
@@ -593,7 +634,7 @@ function SortableCard({
       <JobCard job={job} selectMode={selectMode} selected={selected} onEdit={onEdit} onDelete={onDelete} />
     </div>
   );
-}
+});
 
 function FollowUpBadge({ job }: { job: any }) {
   const act = useContext(FollowUpContext);
@@ -648,7 +689,7 @@ function FollowUpBadge({ job }: { job: any }) {
   );
 }
 
-function JobCard({
+const JobCard = memo(function JobCard({
   job,
   onDelete,
   onEdit,
@@ -665,12 +706,13 @@ function JobCard({
 }) {
   return (
     <div
-      className={`group rounded-lg border bg-card p-3 shadow-sm transition-all hover:border-primary/50 hover:bg-accent hover:text-accent-foreground hover:shadow-md ${
+      className={`group relative rounded-lg border bg-card p-3 shadow-sm transition-colors hover:border-primary/50 hover:bg-accent hover:text-accent-foreground hover:shadow-md ${
         selectMode ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
       } ${dragging ? "rotate-2 shadow-xl" : ""} ${
         selected ? "ring-2 ring-primary" : ""
       }`}
     >
+      <SantaHat />
       <div className="mb-1 flex items-start gap-2">
         {selectMode && (
           <div data-stop className="pt-0.5">
@@ -724,7 +766,8 @@ function JobCard({
       </div>
     </div>
   );
-}
+});
+
 function AddJobDialog({ boards }: { boards: any[] }) {
   const [open, setOpen] = useState(false);
   return (
