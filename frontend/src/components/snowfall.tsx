@@ -34,10 +34,11 @@ export function useSnow(): [boolean, (on: boolean) => void] {
 
 // The snowbank along the bottom edge: one height per CELL pixels of width.
 const CELL = 4;
-const BANK_MAX = 46;
+const BANK_MAX = 56;
+const GROWTH = 2; // px a second everywhere, on top of what each flake adds
 const LANDING_WIDTH = 6; // cells either side of where a flake lands
-const LANDING_HEIGHT = 1.6;
-const MELT_RADIUS = 70;
+const LANDING_HEIGHT = 2.5;
+const MELT_RADIUS = 90;
 
 /** Uneven ceiling, so a full bank looks like drifts instead of a flat bar. */
 function bankLimit(i: number): number {
@@ -69,7 +70,8 @@ export function Snowfall() {
         bank[i] += LANDING_HEIGHT * r * falloff * Math.max(0, 1 - bank[i] / bankLimit(i));
       }
     };
-    const settle = () => {
+    const settle = (dt: number) => {
+      for (let i = 0; i < bank.length; i++) bank[i] += GROWTH * dt * Math.max(0, 1 - bank[i] / bankLimit(i));
       for (let i = 1; i < bank.length - 1; i++) bank[i] += (bank[i - 1] + bank[i + 1] - 2 * bank[i]) * 0.04;
     };
     const drawBank = (isDark: boolean) => {
@@ -91,7 +93,7 @@ export function Snowfall() {
       if (e.clientY < h - BANK_MAX - 30) return;
       const c = e.clientX / CELL, reach = MELT_RADIUS / CELL;
       for (let i = Math.max(0, Math.ceil(c - reach)); i <= Math.min(bank.length - 1, c + reach); i++) {
-        bank[i] *= 1 - 0.35 * (1 - Math.abs(i - c) / reach);
+        bank[i] *= Math.min(1, 1.3 * (Math.abs(i - c) / reach) ** 2); // wiped clean under the pointer
       }
     };
     const make = (top = false): Flake => ({
@@ -123,7 +125,7 @@ export function Snowfall() {
       last = now;
       ctx.clearRect(0, 0, w, h);
       const isDark = dark();
-      settle();
+      settle(dt);
       ctx.fillStyle = isDark ? "#ffffff" : "#94a3b8";
       for (const f of flakes) {
         f.phase += dt;

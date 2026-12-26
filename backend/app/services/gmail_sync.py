@@ -15,11 +15,14 @@ One run per connection (Celery, every 15 minutes, plus "Sync now"):
    touches saved/closed cards; anything less certain waits for review; jobs not on the board
    become suggestions. Every job email is kept for the job's timeline; bodies are never stored.
 
-The workspace's monthly AI cap is checked before every batch and runs are capped
+Gmail reads and AI batches run a few at a time, but verdicts are always applied oldest first.
+
+The workspace's monthly AI cap is checked before every group of batches and runs are capped
 (GMAIL_AI_MAX_PER_RUN); what doesn't fit waits as `pending` for the next run.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -44,6 +47,8 @@ from app.services import gmail_api, job_state, llm
 logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 8
+PARALLEL_BATCHES = 4  # AI calls in flight at once
+PARALLEL_READS = 8  # Gmail calls in flight at once (its per-user quota is about 50 message reads a second)
 BODY_CHARS = 1500
 MAX_JOBS_IN_PROMPT = 30
 MAX_LIST = 400  # messages looked at per run, before the keyword filter
@@ -309,6 +314,9 @@ async def apply_verdict(
             },
             now=email.received_at if email.received_at and email.received_at <= datetime.now(timezone.utc) else None,
         )
+        # The database stamps updated_at, which leaves it unloaded here, and the emails still to come read it.
+        await db.flush()
+        await db.refresh(job, ["updated_at"])
     if job is not None and verdict.interview_at and state in (SIGNAL_APPLIED, SIGNAL_LOGGED):
         if job.status == JobStatus.INTERVIEW.value:
             job.interview_at = verdict.interview_at
@@ -343,6 +351,24 @@ def _email_from_meta(msg: dict) -> EmailIn:
         subject=" ".join(gmail_api.header(msg, "Subject").split())[:500],
         received_at=gmail_api.received_at(msg),
     )
+
+
+async def _parallel(fn, items: list) -> list:
+    """`fn` over `items`, PARALLEL_READS at a time, results in order. The first error stops the rest."""
+    slots = asyncio.Semaphore(PARALLEL_READS)
+
+    async def one(item):
+        async with slots:
+            return await fn(item)
+
+    tasks = [asyncio.create_task(one(i)) for i in items]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
 
 
 async def _new_message_ids(conn: GmailConnection, client: gmail_api.GmailClient) -> tuple[list[str], str | None]:
@@ -382,6 +408,7 @@ async def sync_connection(
     connection's status and last_error say what went wrong)."""
     summary = RunSummary()
     ws_id = conn.workspace_id
+    conn_id = conn.id  # a rollback expires conn, so the handlers below must not read it from there
     own_client = client is None
     try:
         if client is None:
@@ -403,14 +430,19 @@ async def sync_connection(
         fresh = [m for m in ids if m not in known]
         summary.looked_at = len(fresh)
 
-        candidates: list[EmailIn] = []
-        for mid in pending_first + fresh:
+        async def read_meta(mid: str) -> dict | None:
             try:
-                meta = await client.message_metadata(mid)
+                return await client.message_metadata(mid)
             except gmail_api.GmailApiError as e:
                 if e.status == 404:  # deleted since
-                    continue
+                    return None
                 raise
+
+        candidates: list[EmailIn] = []
+        mids = pending_first + fresh
+        for mid, meta in zip(mids, await _parallel(read_meta, mids)):
+            if meta is None:
+                continue
             if set(meta.get("labelIds", [])) & gmail_api.SKIP_LABELS:
                 continue
             email = _email_from_meta(meta)
@@ -429,49 +461,71 @@ async def sync_connection(
 
         jobs = list((await db.execute(select(Job).where(Job.workspace_id == ws_id))).scalars())
         threshold = settings.GMAIL_AUTO_CONFIDENCE
-        for start in range(0, len(to_read), BATCH_SIZE):
-            batch = to_read[start:start + BATCH_SIZE]
+        batches = [to_read[i:i + BATCH_SIZE] for i in range(0, len(to_read), BATCH_SIZE)]
+
+        async def read_body(email: EmailIn) -> None:
+            email.body = gmail_api.message_text(await client.message_full(email.message_id), BODY_CHARS)
+
+        async def triage(batch: list[EmailIn], job_refs: dict[str, Job]) -> dict:
+            return await ai_service.call_ai(
+                prompt_name="gmail_triage",
+                vars={"jobs": build_jobs_block(job_refs), "emails": build_emails_block(batch)},
+                purpose="gmail_triage",
+            )
+
+        for start in range(0, len(batches), PARALLEL_BATCHES):
+            group = batches[start:start + PARALLEL_BATCHES]
+            later = [e for batch in batches[start + PARALLEL_BATCHES:] for e in batch]
             try:
                 await ai_service.check_ai_budget(db, str(ws_id), role)
             except ai_service.AIBudgetExceeded:
                 summary.stopped = "budget"
-                waiting = to_read[start:] + waiting
+                waiting = [e for batch in group for e in batch] + later + waiting
                 break
-            for i, email in enumerate(batch, 1):
-                email.ref = f"E{i}"
-                email.body = gmail_api.message_text(await client.message_full(email.message_id), BODY_CHARS)
-            job_refs = {f"J{i}": j for i, j in enumerate(candidate_jobs(batch, jobs), 1)}
-            try:
-                result = await ai_service.call_ai(
-                    prompt_name="gmail_triage",
-                    vars={"jobs": build_jobs_block(job_refs), "emails": build_emails_block(batch)},
-                    purpose="gmail_triage",
-                )
-            except Exception as e:
-                await _log_failure(db, ws_id, conn.user_id, e)
-                summary.stopped = "ai_error"
-                waiting = to_read[start:] + waiting
-                break
-            await ai_service.log_ai_cost(
-                db, str(ws_id), str(conn.user_id), None,
-                result["model_name"], result["input_tokens"], result["output_tokens"], result["total_tokens"],
-                result["input_cost"], result["output_cost"], result["total_cost"], "gmail_triage",
-            )
-            verdicts = parse_verdicts(result["content"], {e.ref for e in batch}, job_refs)
-            for email in batch:
-                verdict = verdicts.get(email.ref)
-                if verdict is None:
-                    waiting.append(email)  # the model skipped it: try again next run
+            await _parallel(read_body, [e for batch in group for e in batch])
+            refs: list[dict[str, Job]] = []
+            for batch in group:
+                for i, email in enumerate(batch, 1):
+                    email.ref = f"E{i}"
+                refs.append({f"J{i}": j for i, j in enumerate(candidate_jobs(batch, jobs), 1)})
+            results = await asyncio.gather(*(triage(b, r) for b, r in zip(group, refs)), return_exceptions=True)
+            failure: Exception | None = None
+            for batch, job_refs, result in zip(group, refs, results):
+                if isinstance(result, BaseException):
+                    if not isinstance(result, Exception):
+                        raise result
+                    failure = failure or result
+                    waiting = waiting + batch
                     continue
-                state = await apply_verdict(db, ws_id, conn.google_email, email, verdict, known.get(email.message_id), threshold)
-                summary.read_by_ai += 1
-                if state == SIGNAL_APPLIED:
-                    summary.applied += 1
-                elif state == SIGNAL_REVIEW:
-                    summary.review += 1
-                elif state == SIGNAL_SUGGESTED:
-                    summary.suggested += 1
-            await db.commit()  # keep progress (and cost rows) even if a later batch fails
+                await ai_service.log_ai_cost(
+                    db, str(ws_id), str(conn.user_id), None,
+                    result["model_name"], result["input_tokens"], result["output_tokens"], result["total_tokens"],
+                    result["input_cost"], result["output_cost"], result["total_cost"], "gmail_triage",
+                )
+                if failure:
+                    # An older batch failed: applying newer mail first could undo the order, so it waits too.
+                    waiting = waiting + batch
+                    continue
+                verdicts = parse_verdicts(result["content"], {e.ref for e in batch}, job_refs)
+                for email in batch:
+                    verdict = verdicts.get(email.ref)
+                    if verdict is None:
+                        waiting.append(email)  # the model skipped it: try again next run
+                        continue
+                    state = await apply_verdict(db, ws_id, conn.google_email, email, verdict, known.get(email.message_id), threshold)
+                    summary.read_by_ai += 1
+                    if state == SIGNAL_APPLIED:
+                        summary.applied += 1
+                    elif state == SIGNAL_REVIEW:
+                        summary.review += 1
+                    elif state == SIGNAL_SUGGESTED:
+                        summary.suggested += 1
+            await db.commit()  # keep progress (and cost rows) even if a later group fails
+            if failure:
+                await _log_failure(db, ws_id, conn.user_id, failure)
+                summary.stopped = "ai_error"
+                waiting = waiting + later
+                break
 
         for email in waiting:
             if email.message_id in known:
@@ -488,14 +542,14 @@ async def sync_connection(
         conn.last_error = None
     except gmail_api.GmailAuthError as e:
         await db.rollback()
-        conn = await db.get(GmailConnection, conn.id) or conn
+        conn = await db.get(GmailConnection, conn_id) or conn
         conn.status = GMAIL_REVOKED
         conn.last_error = str(e)[:500]
         summary.errors.append("auth")
     except Exception as e:  # Gmail outage, network: try again next run
-        logger.exception("gmail sync failed for connection %s", conn.id)
+        logger.exception("gmail sync failed for connection %s", conn_id)
         await db.rollback()
-        conn = await db.get(GmailConnection, conn.id) or conn
+        conn = await db.get(GmailConnection, conn_id) or conn
         conn.status = GMAIL_ERROR
         conn.last_error = f"{type(e).__name__}: {str(e)[:300]}"
         summary.errors.append(type(e).__name__)

@@ -2,11 +2,13 @@
 one connection right after it connects or on "Sync now".
 
 Runs on the default queue (the general worker). A Redis lock per connection keeps two syncs of
-the same mailbox from overlapping; a sync that dies frees its lock after LOCK_TTL_S.
+the same mailbox from overlapping. A sync cut short (e.g. by a deploy) leaves its lock behind: the
+worker drops those when it starts, and LOCK_TTL_S covers the rest.
 """
 import asyncio
 import uuid
 
+from celery.signals import worker_ready
 from celery.utils.log import get_task_logger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -20,10 +22,22 @@ from app.services import gmail_sync, ratelimit
 logger = get_task_logger(__name__)
 
 LOCK_TTL_S = 20 * 60
+LOCK_PREFIX = "gmail-sync-run:"
+
+
+@worker_ready.connect
+def _drop_stale_locks(sender=None, **_kwargs) -> None:
+    """Only the general worker runs these syncs and there is one of it, so at start none can be running."""
+    try:
+        queues = {q.name for q in sender.task_consumer.queues}
+    except AttributeError:
+        return
+    if "celery" in queues:
+        ratelimit.release_claims(LOCK_PREFIX)
 
 
 async def _sync_one(db, conn: GmailConnection) -> dict:
-    lock = f"gmail-sync-run:{conn.id}"
+    lock = f"{LOCK_PREFIX}{conn.id}"
     if not ratelimit.claim_once(lock, LOCK_TTL_S):
         return {"skipped": "already_running"}
     try:

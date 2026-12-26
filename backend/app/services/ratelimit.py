@@ -50,3 +50,15 @@ def release_claim(key: str) -> None:
         pass
     finally:
         client.close()
+
+
+def release_claims(prefix: str) -> None:
+    """Drop every claim whose key starts with `prefix`."""
+    client = redis.from_url(settings.REDIS_URL, socket_timeout=2, socket_connect_timeout=2)
+    try:
+        for key in client.scan_iter(match=f"claim:{prefix}*"):
+            client.delete(key)
+    except redis.RedisError:
+        logger.warning("could not release claims (prefix=%s)", prefix)
+    finally:
+        client.close()

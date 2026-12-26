@@ -417,3 +417,106 @@ async def test_callback_rejects_forged_or_foreign_state(client, gm):
     assert "error=expired" in r.headers["location"]
     r = await client.get("/api/v1/gmail/callback", params={"state": gmail_api.make_state(str(a.user_id), str(a.ws_id)), "error": "access_denied"})
     assert "error=denied" in r.headers["location"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing_batch", [None, 1])
+async def test_parallel_batches_apply_in_order(client, gm, monkeypatch, failing_batch):
+    """40 emails = 5 batches. The oldest are answered last, yet the newest email decides the status;
+    when a batch fails, everything newer waits for the next run instead of overtaking it."""
+    import asyncio
+    import os
+    import time
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.services import ai as ai_service
+    from app.services import gmail_inbox
+
+    a, _ = gm
+    acme = await _job_via_api(client, a, "Acme", "Backend Engineer")
+    messages = {
+        f"m{i}": {"from": "Acme <talent@acme.com>", "subject": "Your application", "at": _ms(20 - i / 4),
+                  "body": f"mail {i}: " + ("Unfortunately no." if i == 39 else "Next step: a screening." if i == 0 else "Received.")}
+        for i in range(40)
+    }
+
+    class SlowGmail(FakeGmail):
+        busy = peak = 0
+
+        async def message_metadata(self, mid):
+            SlowGmail.busy += 1
+            SlowGmail.peak = max(SlowGmail.peak, SlowGmail.busy)
+            await asyncio.sleep(0.02)
+            SlowGmail.busy -= 1
+            return await super().message_metadata(mid)
+
+    calls = []
+
+    async def fake_ai(prompt_name, vars, purpose="custom", **kw):
+        n = len(calls)
+        calls.append(n)
+        await asyncio.sleep(0.2 - 0.04 * n)
+        if n == failing_batch:
+            raise RuntimeError("cerebras error 429: rate limited")
+        verdicts = []
+        for block in vars["emails"].split("<<<EMAIL id=")[1:]:
+            kind = "rejection" if "Unfortunately" in block else "next_step" if "Next step" in block else "applied_confirmation"
+            verdicts.append({"email_id": block.split(">>>")[0], "kind": kind, "confidence": 0.95, "job_id": "J1", "company": "Acme",
+                             "role": "", "summary": "s", "interview_at": None, "job_url": None})
+        return {"content": json.dumps({"emails": verdicts}), "model_name": "m", "input_tokens": 1, "output_tokens": 1,
+                "total_tokens": 2, "input_cost": 0, "output_cost": 0, "total_cost": 0}
+
+    monkeypatch.setattr(ai_service, "call_ai", fake_ai)
+    engine = create_async_engine(os.environ["DATABASE_URL"], poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            conn = await gmail_inbox.save_connection(db, a.ws_id, a.user_id, "me@gmail.test", "1//r")
+            await db.commit()
+            began = time.monotonic()
+            summary = await gmail_sync.sync_connection(db, conn, client=SlowGmail(messages))
+            took = time.monotonic() - began
+    finally:
+        await engine.dispose()
+    assert not summary["errors"], summary
+    assert 1 < SlowGmail.peak <= gmail_sync.PARALLEL_READS
+    status = (await _get(client, a, acme))["status"]
+    if failing_batch is None:
+        assert summary["read_by_ai"] == 40 and status == "rejected"
+        assert took < 1.5  # one at a time this is 1.6s of waiting on Gmail alone
+    else:
+        assert summary["stopped"] == "ai_error" and summary["read_by_ai"] == 8 and summary["pending"] == 32
+        assert status == "screening"
+
+
+@pytest.mark.asyncio
+async def test_a_crash_mid_sync_is_recorded_not_raised(client, gm, monkeypatch):
+    """The page shows "Last sync failed" from the connection row, so a crash after work was written
+    (which rolls the session back) must still reach it."""
+    import os
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.models.gmail import GmailConnection
+    from app.services import gmail_inbox
+
+    a, _ = gm
+
+    def broken(*args, **kwargs):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(gmail_sync, "candidate_jobs", broken)
+    gmail = FakeGmail({"m1": {"from": "a@acme.com", "subject": "Your application", "body": "x", "at": _ms(1)}})
+    engine = create_async_engine(os.environ["DATABASE_URL"], poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            conn = await gmail_inbox.save_connection(db, a.ws_id, a.user_id, "me@gmail.test", "1//r")
+            await db.commit()
+            summary = await gmail_sync.sync_connection(db, conn, client=gmail)
+            assert summary["errors"] == ["ValueError"]
+            saved = await db.get(GmailConnection, conn.id)
+            assert saved.status == "error" and "boom" in saved.last_error and saved.last_sync_at
+    finally:
+        await engine.dispose()

@@ -27,6 +27,9 @@ const CALLBACK_ERRORS: Record<string, string> = {
   exchange: "Google didn't complete the connection. Try again.",
 };
 
+/** How long the page watches a check before leaving it to finish in the background. */
+const SYNC_WAIT_MS = 3 * 60_000;
+
 const errorText = (e: any) => String(e?.response?.data?.detail || e?.message || "Something went wrong").slice(0, 200);
 
 function useGmailStatus() {
@@ -79,12 +82,33 @@ function ConnectCard({ status }: { status: GmailStatus }) {
   });
   const sync = useMutation({
     mutationFn: gmailApi.syncNow,
-    onSuccess: () => {
-      toast.success("Checking your inbox…");
-      setTimeout(() => qc.invalidateQueries({ queryKey: ["gmail"] }), 8000);
-    },
+    // The time of the last check when this one was asked for: a newer one means it has finished.
+    onMutate: () => ({ before: status.last_sync_at }),
+    onSuccess: (_d, _v, ctx) => setWaitingSince({ lastSync: ctx.before, at: Date.now() }),
     onError: (e) => toast.error(errorText(e)),
   });
+  const [waitingSince, setWaitingSince] = useState<{ lastSync: string | null | undefined; at: number } | null>(null);
+  // While a check runs, ask every 1.5 seconds whether it is done instead of waiting for the slow poll.
+  useEffect(() => {
+    if (!waitingSince) return;
+    const timer = setInterval(() => {
+      if (Date.now() - waitingSince.at > SYNC_WAIT_MS) {
+        setWaitingSince(null);
+        toast.info("Still reading your inbox. New results will show up here when it's done.");
+      } else qc.invalidateQueries({ queryKey: ["gmail", "status"] });
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [waitingSince, qc]);
+  useEffect(() => {
+    if (!waitingSince || !status.last_sync_at || status.last_sync_at === waitingSince.lastSync) return;
+    setWaitingSince(null);
+    qc.invalidateQueries({ queryKey: ["gmail"] });
+    qc.invalidateQueries({ queryKey: ["jobs"] });
+    const found = status.last_summary?.job_emails ?? 0;
+    if (status.status === "error" || status.status === "revoked") toast.error("Couldn't finish checking your inbox.");
+    else toast.success(found ? `Done: ${found} job email${found === 1 ? "" : "s"} read` : "You're up to date: no new job emails");
+  }, [waitingSince, status, qc]);
+  const syncing = sync.isPending || !!waitingSince || !status.backfill_done;
   const disconnect = useMutation({
     mutationFn: gmailApi.disconnect,
     onSuccess: () => { toast.success("Gmail disconnected"); qc.invalidateQueries({ queryKey: ["gmail"] }); },
@@ -149,9 +173,9 @@ function ConnectCard({ status }: { status: GmailStatus }) {
           {broken ? (
             <Button onClick={() => connect.mutate()} disabled={connect.isPending}>Reconnect</Button>
           ) : (
-            <Button variant="outline" size="sm" onClick={() => sync.mutate()} disabled={sync.isPending || !status.backfill_done}>
-              <RefreshCw className={`mr-2 h-4 w-4 ${sync.isPending || !status.backfill_done ? "animate-spin" : ""}`} />
-              Sync now
+            <Button variant="outline" size="sm" onClick={() => sync.mutate()} disabled={syncing}>
+              <RefreshCw className={`mr-2 h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+              {syncing ? "Checking…" : "Sync now"}
             </Button>
           )}
           <AlertDialog>
